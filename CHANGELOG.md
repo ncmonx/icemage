@@ -4,6 +4,15 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.33.1
+
+**Graph: no word-presence links from or to `.git/` and `.icmg/`.** v2.33.0
+treated those folders as vendored code, so `.git/logs/HEAD` could still
+"use" `third_party` headers (63 such edges in this repo). They are now
+metadata (also `.svn/`, `.hg/`) and never take part in xref. Run
+`icmg graph scan . --force` once to drop old edges. The Windows exe also
+reports the right FileVersion again (the v2.33.0 `.rc` still said 2.32.1).
+
 ## v2.33.0
 
 **Search lands the right file in one call.** Models often needed several
