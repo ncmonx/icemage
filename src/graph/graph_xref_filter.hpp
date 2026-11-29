@@ -17,6 +17,7 @@
 //      could have changed). Unchanged-file cross-refs to newly declared classes
 //      settle on the next full `graph scan` (xref is additive/upsert-only, so a
 //      momentarily missing edge is low-harm). Full scan keeps whole-graph xref.
+#include <initializer_list>
 #include <set>
 #include <string>
 #include <cstddef>
@@ -66,19 +67,29 @@ inline bool xrefInScope(const std::string& path, const std::string& root) {
     return p.size() > r.size() && p.compare(0, r.size(), r) == 0 && p[r.size()] == '/';
 }
 
-// Vendored / third-party tree segment anywhere in the path.
-inline bool xrefVendorPath(const std::string& path) {
+inline bool xrefHasSegment(const std::string& path,
+                           std::initializer_list<const char*> segs) {
     const std::string p = "/" + xrefNorm(path) + "/";
-    for (const char* seg : {"/third_party/", "/vendor/", "/node_modules/",
-                            "/external/", "/.git/", "/.icmg/"})
+    for (const char* seg : segs)
         if (p.find(seg) != std::string::npos) return true;
     return false;
+}
+
+// Vendored / third-party tree segment anywhere in the path.
+inline bool xrefVendorPath(const std::string& path) {
+    return xrefHasSegment(path, {"/third_party/", "/vendor/", "/node_modules/", "/external/"});
+}
+
+// Tool / VCS metadata (git logs, icmg cache): never code, no xref either way.
+inline bool xrefMetaPath(const std::string& path) {
+    return xrefHasSegment(path, {"/.git/", "/.icmg/", "/.svn/", "/.hg/"});
 }
 
 // May a word-presence "uses" edge go src -> dst?
 inline bool xrefEdgeAllowed(const std::string& src, const std::string& dst,
                             const std::string& root) {
     if (!xrefInScope(src, root) || !xrefInScope(dst, root)) return false;
+    if (xrefMetaPath(src) || xrefMetaPath(dst)) return false;
     return xrefVendorPath(src) == xrefVendorPath(dst);   // vendor<->vendor, project<->project
 }
 

@@ -63,6 +63,9 @@ TEST("graph_xref_filter: project code never 'uses' vendored code by word") {
     ASSERT_TRUE(xrefEdgeAllowed("/p/third_party/llama/a.c", "/p/third_party/llama/b.h", r));
     ASSERT_TRUE(xrefEdgeAllowed("/p/src/a.cpp", "/p/src/b.hpp", r));
     ASSERT_TRUE(!xrefEdgeAllowed("/p/third_party/lib/api.h", "/p/src/store.hpp", r)); // reverse too
+    // tool/VCS metadata is never code: no xref from or to it, even "vendor<->vendor"
+    ASSERT_TRUE(!xrefEdgeAllowed("/p/.git/logs/HEAD", "/p/third_party/sqlite3/sqlite3.h", r));
+    ASSERT_TRUE(!xrefEdgeAllowed("/p/src/a.cpp", "/p/.icmg/cache/x.hpp", r));
     ASSERT_TRUE(!xrefEdgeAllowed("/p/src/a.cpp", "/q/src/b.hpp", r));
 }
 
