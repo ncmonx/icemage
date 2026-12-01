@@ -9,6 +9,7 @@
 // Output: human table by default; `--json` emits machine-parseable record.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/stdin_util.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
@@ -246,7 +247,7 @@ public:
                 j["files"] = rs.files; j["naive_tokens"] = rs.naiveTokens;
                 j["icmg_tokens"] = rs.icmgTokens; j["pct_saved"] = rs.pctSaved;
                 j["cap_tokens"] = cap;
-                std::cout << j.dump() << "\n";
+                std::cout << ::icmg::core::safeDump(j) << "\n";
             } else {
                 std::cout << "icmg bench savings -- reading this repo via `icmg context` vs raw Read:\n"
                           << "  files scanned:     " << rs.files << "\n"
@@ -271,7 +272,7 @@ public:
             auto s = bench_recall(q, n);
             if (json_out) {
                 out["recall"] = stats_to_json(s);
-                std::cout << out.dump(2) << "\n";
+                std::cout << ::icmg::core::safeDump(out, 2) << "\n";
             } else {
                 std::cout << "bench recall — query=\"" << q << "\"\n";
                 print_stats_row(std::cout, "recall", s);
@@ -289,7 +290,7 @@ public:
                 out["compress"]["bytes_in"]  = cb.bytes_in;
                 out["compress"]["bytes_out"] = cb.bytes_out;
                 out["compress"]["ratio"]     = cb.ratio;
-                std::cout << out.dump(2) << "\n";
+                std::cout << ::icmg::core::safeDump(out, 2) << "\n";
             } else {
                 std::cout << "bench compress — " << cb.bytes_in << " -> " << cb.bytes_out
                           << "B (ratio " << cb.ratio << ")\n";
@@ -304,7 +305,7 @@ public:
                 out["hooks"]["stop"]          = stats_to_json(h.stop);
                 out["hooks"]["precompact"]    = stats_to_json(h.precompact);
                 out["hooks"]["posttool_read"] = stats_to_json(h.posttool_read);
-                std::cout << out.dump(2) << "\n";
+                std::cout << ::icmg::core::safeDump(out, 2) << "\n";
             } else {
                 std::cout << "bench hooks (n=" << n << ")\n";
                 print_stats_row(std::cout, "stop         ", h.stop);
@@ -330,7 +331,7 @@ public:
             out["compress"]["bytes_out"] = cb.bytes_out;
             out["compress"]["ratio"]     = cb.ratio;
 
-            std::cout << out.dump(2) << "\n";
+            std::cout << ::icmg::core::safeDump(out, 2) << "\n";
             return 0;
         }
 

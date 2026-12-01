@@ -24,6 +24,7 @@
 #include "../../core/tool_call_cache.hpp"
 #include <cstdlib>
 #include "../../core/config.hpp"
+#include "../../core/worktree_root.hpp"
 #include "../../core/global_db.hpp"
 #include "../../core/db.hpp"
 #include "../../core/exec_utils.hpp"
@@ -84,11 +85,14 @@ static std::string trunc(const std::string& s, size_t n) {
 
 // Per-file baseline path for `icmg context --diff` delta re-reads. A hash of the
 // resolved path keeps the filename stable + filesystem-safe across sessions.
+// #299: lives beside the project DB (not cwd/.icmg), so a linked worktree
+// writes into the main checkout's .icmg and never grows its own.
 static std::filesystem::path ctxBaselinePath(const std::string& resolved) {
+    std::filesystem::path dir = core::Config::instance().projectIcmgDir();
     std::error_code ec;
-    std::filesystem::create_directories(".icmg", ec);
+    std::filesystem::create_directories(dir, ec);
     size_t h = std::hash<std::string>{}(resolved);
-    return std::filesystem::path(".icmg") / ("last-context-" + std::to_string(h) + ".txt");
+    return dir / ("last-context-" + std::to_string(h) + ".txt");
 }
 
 // =============================================================================
@@ -341,6 +345,10 @@ public:
                     size_t _best_len = 0;
                     for (auto& _p : _projs) {
                         if (_p.path.empty()) continue;
+                        // #299: a removed worktree leaves a stale registry row;
+                        // opening its missing DB crashed `context`.
+                        std::error_code _ec_db;
+                        if (!std::filesystem::exists(_p.db_path, _ec_db)) continue;
                         std::error_code _ec_p;
                         auto _proot = std::filesystem::weakly_canonical(_p.path, _ec_p).string();
                         if (_proot.empty()) continue;
@@ -358,6 +366,9 @@ public:
                             _best_db = _p.db_path;
                         }
                     }
+                    // #299: a file in a linked worktree belongs to the main brain.
+                    std::string _wt_db = core::sharedWorktreeDbPath(_fp);
+                    if (!_wt_db.empty()) _best_db = _wt_db;
                     // Only override if matched project differs from CWD project.
                     if (!_best_db.empty() && _best_db != cfg.projectDbPath(_cwd)) {
                         cfg.setProjectDbOverride(_best_db);

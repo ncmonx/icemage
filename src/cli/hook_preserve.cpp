@@ -1,4 +1,5 @@
 #include "hook_preserve.hpp"
+#include "core/json_safe.hpp"
 
 #include "../core/atomic_file.hpp"
 
@@ -62,7 +63,7 @@ bool saveHookManifest(const fs::path& claude_dir,
     j["files"] = nlohmann::json::object();
     for (auto& [k, v] : m) j["files"][k] = v;
     std::string err;
-    return core::writeFileAtomic(claude_dir / kHookManifestName, j.dump(2) + "\n", &err);
+    return core::writeFileAtomic(claude_dir / kHookManifestName, ::icmg::core::safeDump(j, 2) + "\n", &err);
 }
 
 }  // namespace icmg::cli

@@ -28,7 +28,7 @@ struct TxnGuard {
     core::Db& db;
     bool active = false;
     explicit TxnGuard(core::Db& d) : db(d) {
-        try { db.run("BEGIN"); active = true; } catch (...) { active = false; }
+        try { db.run(core::kBeginWrite); active = true; } catch (...) { active = false; }
     }
     void commit() {
         if (active) { try { db.run("COMMIT"); } catch (...) {} active = false; }

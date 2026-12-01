@@ -1,4 +1,5 @@
 #include "runners.hpp"
+#include "core/json_safe.hpp"
 #include "precompact_output.hpp"
 #include "internals.hpp"
 #include "../config.hpp"
@@ -187,7 +188,7 @@ std::string runPostToolUseReadHook(const std::string& stdin_raw) {
     json out;
     out["hookSpecificOutput"]["hookEventName"] = "PostToolUse";
     out["hookSpecificOutput"]["additionalContext"] = msg.str();
-    return out.dump();
+    return ::icmg::core::safeDump(out);
 }
 
 } // namespace icmg::core::hooks

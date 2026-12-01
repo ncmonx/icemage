@@ -15,6 +15,7 @@
 // Header-only + pure except writeMcpConfig (one file write) for easy testing.
 
 #include <string>
+#include "core/json_safe.hpp"
 #include <vector>
 #include <filesystem>
 #include <fstream>
@@ -93,7 +94,7 @@ inline std::filesystem::path writeMcpConfig(const McpTarget& t,
     fs::create_directories(dst.parent_path(), ec);
     std::ofstream out(dst, std::ios::binary | std::ios::trunc);
     if (!out) return {};
-    out << cfg.dump(2) << "\n";
+    out << ::icmg::core::safeDump(cfg, 2) << "\n";
     out.close();
     return out ? dst : fs::path{};
 }

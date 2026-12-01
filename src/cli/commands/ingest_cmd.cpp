@@ -5,6 +5,7 @@
 // error msg). Cache 7d per image content hash.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
 #include "../../core/db.hpp"
@@ -125,7 +126,7 @@ public:
                     nlohmann::json j;
                     j["kind"] = "document"; j["bytes_in"] = bytes_in;
                     j["bytes_out"] = out_bytes; j["text"] = trimmed;
-                    std::cout << j.dump(2) << "\n";
+                    std::cout << ::icmg::core::safeDump(j, 2) << "\n";
                 } else {
                     std::cout << trimmed << "\n";
                     std::cerr << "[ingest --doc] " << bytes_in << "B -> " << out_bytes << "B ("
@@ -442,7 +443,7 @@ private:
             j["from_cache"] = from_cache;
             j["elapsed_ms"] = elapsed_ms;
             j["recommendation"] = low_conf ? "vision" : "text";
-            *os << j.dump(2) << "\n";
+            *os << ::icmg::core::safeDump(j, 2) << "\n";
         } else {
             if (low_conf) {
                 *os << "[icmg ingest] confidence " << conf << "% < threshold; "

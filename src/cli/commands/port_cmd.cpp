@@ -22,6 +22,7 @@
 // endianness pitfalls. Compression can be a v1.25 optimization.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "port_artifact.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
@@ -238,7 +239,7 @@ private:
             raw_bytes += (int64_t)sz;
         }
 
-        std::string payload_str = payload.dump();
+        std::string payload_str = ::icmg::core::safeDump(payload);
         std::string artifact = port_artifact::serializeArtifact(
             name, (int)payload["files"].size(), raw_bytes, payload_str);
         std::string sha = port_artifact::fnv128hex(payload_str);
@@ -246,7 +247,7 @@ private:
         writeFileAll(fs::path(out_path), artifact);
 
         // Upsert DB row.
-        std::string mf = manifest.dump();
+        std::string mf = ::icmg::core::safeDump(manifest);
         db.run("INSERT INTO port_bundles(name, source_project, file_count, "
                "total_bytes_raw, total_bytes_compressed, artifact_path, "
                "artifact_sha256, manifest) VALUES(?,?,?,?,?,?,?,?) "

@@ -12,6 +12,7 @@
 // invocation rates (<10/sec).
 
 #include "exec_server.hpp"
+#include "core/json_safe.hpp"
 #include "exec_protocol.hpp"
 #include "registry.hpp"
 #include "config.hpp"
@@ -129,7 +130,7 @@ protected:
         size_t n = (size_t)(pptr() - pbase());
         json j;
         j[tag_] = std::string(pbase(), n);
-        if (!writeFrame(h_, j.dump())) {
+        if (!writeFrame(h_, ::icmg::core::safeDump(j))) {
             // Pipe broken — silently drop further output.
         }
         setp(buf_, buf_ + sizeof(buf_) - 1);
@@ -169,12 +170,12 @@ void handleClient(int sock_fd) {
         if (req.is_discarded() || !req.is_object()) {
             // Malformed.
             json done; done["done"] = true; done["exit"] = 64;
-            writeFrame(pipe_handle, done.dump());
+            writeFrame(pipe_handle, ::icmg::core::safeDump(done));
         } else {
             std::string op = req.value("op", "exec");
             if (op != "exec") {
                 json done; done["done"] = true; done["exit"] = 64;
-                writeFrame(pipe_handle, done.dump());
+                writeFrame(pipe_handle, ::icmg::core::safeDump(done));
             } else {
                 std::vector<std::string> argv;
                 if (req.contains("argv") && req["argv"].is_array()) {
@@ -187,7 +188,7 @@ void handleClient(int sock_fd) {
 
                 if (argv.empty()) {
                     json done; done["done"] = true; done["exit"] = 64;
-                    writeFrame(pipe_handle, done.dump());
+                    writeFrame(pipe_handle, ::icmg::core::safeDump(done));
                 } else {
                     // Build redirected cout/cerr → IPC stream.
                     IpcStreambuf<decltype(pipe_handle)> out_buf(pipe_handle, "out");
@@ -245,13 +246,13 @@ void handleClient(int sock_fd) {
                     }
 
                     json done; done["done"] = true; done["exit"] = exit_code;
-                    writeFrame(pipe_handle, done.dump());
+                    writeFrame(pipe_handle, ::icmg::core::safeDump(done));
                 }
             }
         }
     } catch (...) {
         json done; done["done"] = true; done["exit"] = 1;
-        writeFrame(pipe_handle, done.dump());
+        writeFrame(pipe_handle, ::icmg::core::safeDump(done));
     }
 
 #ifdef _WIN32
@@ -294,7 +295,7 @@ void run(std::atomic<bool>& stop_flag) {
         if (g_active_workers.load() >= kMaxWorkers) {
             // Drop oversubscribed connections politely.
             json done; done["done"] = true; done["exit"] = 1;
-            writeFrame(h, done.dump());
+            writeFrame(h, ::icmg::core::safeDump(done));
             DisconnectNamedPipe(h);
             CloseHandle(h);
             continue;
@@ -315,7 +316,7 @@ void run(std::atomic<bool>& stop_flag) {
         if (c < 0) { if (errno == EINTR) continue; break; }
         if (g_active_workers.load() >= kMaxWorkers) {
             json done; done["done"] = true; done["exit"] = 1;
-            writeFrame(c, done.dump());
+            writeFrame(c, ::icmg::core::safeDump(done));
             close(c);
             continue;
         }

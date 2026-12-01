@@ -18,6 +18,14 @@ public:
 using Row = std::vector<std::string>;
 using RowCallback = std::function<void(const Row&)>;
 
+// #301: every transaction that WRITES must open with this. A deferred
+// `BEGIN` takes only a read snapshot; if another process commits before our
+// first write, SQLite returns SQLITE_BUSY at once (stale snapshot) without
+// calling the busy handler, and no retry inside that transaction can recover.
+// IMMEDIATE takes the write lock up front, so a second writer waits on
+// busy_timeout at BEGIN instead of failing mid-scan.
+inline constexpr const char* kBeginWrite = "BEGIN IMMEDIATE";
+
 class Db {
 public:
     explicit Db(const std::string& path);

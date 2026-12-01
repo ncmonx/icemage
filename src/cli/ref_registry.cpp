@@ -1,4 +1,5 @@
 #include "ref_registry.hpp"
+#include "core/json_safe.hpp"
 #include <nlohmann/json.hpp>
 #include <filesystem>
 #include <fstream>
@@ -66,7 +67,7 @@ void RefRegistry::flush() {
         j["counters"] = json::object();
         for (auto& [k, v] : next_id_) j["counters"][k] = v;
         std::ofstream f(state_path_);
-        f << j.dump(2);
+        f << ::icmg::core::safeDump(j, 2);
         dirty_ = false;
     } catch (...) {}
 }

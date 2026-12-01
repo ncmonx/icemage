@@ -11,6 +11,7 @@
 // last_used) NOT synced. Embeddings NOT synced (regen via `icmg embed`).
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
 #include "../../core/db.hpp"
@@ -97,7 +98,7 @@ private:
         meta["created_at"] = (int64_t)std::time(nullptr);
         meta["created_by"] = core::currentUser();
         std::ofstream mf(dir / "_meta.json");
-        mf << meta.dump(2) << "\n";
+        mf << ::icmg::core::safeDump(meta, 2) << "\n";
 
         // Update .gitignore: keep .icmg/data.db ignored, allow .icmg/sync/.
         fs::path gi = fs::current_path() / ".gitignore";
@@ -158,7 +159,7 @@ private:
             meta["last_push_at"] = (int64_t)std::time(nullptr);
             meta["last_push_by"] = core::currentUser();
             std::ofstream out(dir / "_meta.json");
-            out << meta.dump(2) << "\n";
+            out << ::icmg::core::safeDump(meta, 2) << "\n";
         }
 
         std::cout << (dry ? "[dry-run] " : "")
@@ -241,8 +242,7 @@ private:
         // bytes become U+FFFD and the sync completes (binary content is not
         // meaningfully diffable anyway; the row is preserved, just sanitised).
         for (auto& r : rows)
-            of << r.dump(-1, ' ', false,
-                         nlohmann::json::error_handler_t::replace) << "\n";
+            of << ::icmg::core::safeDump(r) << "\n";
         of.close();
         return (int)rows.size();
     }

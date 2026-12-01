@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.28)
 # Modules-capable on Win. MSYS2 mingw64 (libstdc++) NOT yet.
 # Set UNCONDITIONAL before project() -- harmless when ICMG_USE_MODULES=OFF.
 set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "451f2fe2-a8a2-47c3-bc32-94786d8fc91b")
-project(icmg VERSION 2.33.1 LANGUAGES CXX C)
+project(icmg VERSION 2.33.2 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 23)  # v1.40.0 M1+: bumped 20 -> 23 per phased plan  # v1.40.0 M1: bumped from 17 -- enables std::format/expected/concepts/ranges
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -690,6 +690,9 @@ add_icmg_test(test_server_auth   tests/core/test_server_auth.cpp)            # v
 add_icmg_test(test_rate_limiter  tests/core/test_rate_limiter.cpp)          # v1.72 Security
 add_icmg_test(test_scan_tree     tests/core/test_scan_tree.cpp)              # v1.68 S3
 add_icmg_test(test_json_safe     tests/core/test_json_safe.cpp)              # v1.68.1
+add_icmg_test(test_json_dump_guard tests/core/test_json_dump_guard.cpp)        # #300 raw dump guard
+add_icmg_test(test_db_write_lock tests/core/test_db_write_lock.cpp)            # #301 BEGIN IMMEDIATE
+add_icmg_test(test_worktree_root tests/core/test_worktree_root.cpp)            # #299 worktree shares main DB
 add_icmg_test(test_run_args      tests/cli/test_run_args.cpp)                # v1.70 #178
 add_icmg_test(test_recall_json   tests/cli/test_recall_json.cpp)             # v1.70 #176
 add_icmg_test(test_recall_index  tests/cli/test_recall_index.cpp)            # 2026-06-15 progressive-disclosure

@@ -14,6 +14,7 @@
 #pragma once
 
 #include <nlohmann/json.hpp>
+#include "core/json_safe.hpp"
 #include <set>
 #include <string>
 
@@ -33,7 +34,7 @@ inline const std::set<std::string>& preCompactAllowedKeys() {
 inline std::string preCompactOutputJson() {
     nlohmann::json out;
     out["suppressOutput"] = true;
-    return out.dump();
+    return ::icmg::core::safeDump(out);
 }
 
 // True iff `s` parses to an object whose every top-level key is allowed for

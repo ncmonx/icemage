@@ -35,7 +35,7 @@ public:
     ImportStats import(const std::string& source,
                        core::Db& target_db,
                        const std::string& project_name = "") {
-        target_db.run("BEGIN TRANSACTION");
+        target_db.run(core::kBeginWrite);
         try {
             auto stats = doImport(source, target_db, project_name);
             target_db.run("COMMIT");

@@ -1,4 +1,5 @@
 #include "service_loop.hpp"
+#include "core/json_safe.hpp"
 #include "service_singleton.hpp"
 #include "path_utils.hpp"
 #include "cron_store.hpp"
@@ -85,7 +86,7 @@ static void writeState(const json& j) {
         std::error_code ec;
         fs::create_directories(fs::path(serviceStatePath()).parent_path(), ec);
         std::ofstream f(serviceStatePath());
-        f << j.dump(2);
+        f << ::icmg::core::safeDump(j, 2);
     } catch (...) {}
 }
 

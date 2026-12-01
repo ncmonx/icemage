@@ -294,7 +294,7 @@ private:
         req["id"] = 0;
         req["method"] = "ping";
         req["params"] = json::object();
-        return !clientSend(req.dump()).empty();
+        return !clientSend(::icmg::core::safeDump(req)).empty();
     }
 
     int cmdStart(const std::vector<std::string>& args) {
@@ -416,7 +416,7 @@ private:
         if (pidAlive(pid)) {
             json req;
             req["id"] = 1; req["method"] = "SHUTDOWN"; req["params"] = json::object();
-            clientSend(req.dump());
+            clientSend(::icmg::core::safeDump(req));
             for (int i = 0; i < 5; ++i) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 if (!pidAlive(pid)) break;
@@ -476,7 +476,7 @@ private:
         req["method"] = method;
         req["params"] = params;
 
-        std::string raw = clientSend(req.dump());
+        std::string raw = clientSend(::icmg::core::safeDump(req));
 
         if (raw.empty()) {
             // Transparent fallback: daemon not running → exec equivalent directly.

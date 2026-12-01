@@ -1,4 +1,5 @@
 #include "scanner.hpp"
+#include "core/json_safe.hpp"
 #include "extractor/cpp_extractor.hpp"
 #include "symbol_extractor/base_symbol_extractor.hpp"
 #include "../core/registry.hpp"
@@ -293,7 +294,7 @@ static std::string buildSymbols(const ExtractResult& r) {
     j["functions"]  = r.functions;
     if (!r.tables.empty())      j["tables"]     = r.tables;
     if (!r.namespaces.empty())  j["namespaces"] = r.namespaces;
-    return j.dump();
+    return ::icmg::core::safeDump(j);
 }
 
 extern BaseExtractor* makeGenericExtractor();
@@ -416,7 +417,7 @@ int Scanner::scan(const std::string& root, const Options& opts) {
             if (!warned) {
                 warned = true;
                 std::cerr << "icmg: graph write skipped (" << e.what()
-                          << ") -- scan continues without persisting (host crypto/module issue).\n";
+                          << ") -- scan continues without persisting this file.\n";
             }
             return;
         }
@@ -508,7 +509,7 @@ int Scanner::scan(const std::string& root, const Options& opts) {
     // sticks.
     bool _tx_started = false;
     try {
-        store_.db().run("BEGIN TRANSACTION");
+        store_.db().run(core::kBeginWrite);
         _tx_started = true;
     } catch (...) { /* WAL contention; fall through, slow path */ }
 
@@ -546,8 +547,14 @@ int Scanner::scan(const std::string& root, const Options& opts) {
     store_.recordScanRun(root, store_.nodeCount(), store_.edgeCount());
 
     if (_tx_started) {
+        // #301: a failed COMMIT used to roll back in silence -- the whole scan
+        // vanished with no trace. Say so, so the caller can retry.
         try { store_.db().run("COMMIT"); }
-        catch (...) { try { store_.db().run("ROLLBACK"); } catch (...) {} }
+        catch (const std::exception& e) {
+            std::cerr << "icmg: graph scan not saved (" << e.what()
+                      << ") -- retry: icmg graph update\n";
+            try { store_.db().run("ROLLBACK"); } catch (...) {}
+        }
     }
 
     return updated;

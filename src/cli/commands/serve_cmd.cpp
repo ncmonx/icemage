@@ -677,7 +677,7 @@ private:
                 if (j.contains("content")) node.content     = j["content"];
                 if (j.contains("tier"))    node.tier        = j["tier"];
                 if (j.contains("tags"))    node.tags        = j["tags"].is_string()
-                    ? j["tags"].get<std::string>() : j["tags"].dump();
+                    ? j["tags"].get<std::string>() : ::icmg::core::safeDump(j["tags"]);
                 if (j.contains("source"))  node.source_file = j["source"];
                 if (j.contains("active"))  node.active      = j["active"].get<bool>();
                 if (node.node_key.empty()) {

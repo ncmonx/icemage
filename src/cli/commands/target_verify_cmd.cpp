@@ -11,6 +11,7 @@
 // and exits 0.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
 #include "../../core/db.hpp"
@@ -135,7 +136,7 @@ public:
                 obj["score"] = r.score;
                 arr.push_back(obj);
             }
-            std::cout << arr.dump(2) << "\n";
+            std::cout << ::icmg::core::safeDump(arr, 2) << "\n";
         } else {
             if (results.size() >= 2) {
                 std::cout << "[icmg target-verify] Ambiguous target in task: \""

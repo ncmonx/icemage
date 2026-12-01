@@ -2,6 +2,7 @@
 // Distinct from `icmg memory health` (per-table memory diagnostics).
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
 #include "../../core/db.hpp"
@@ -201,7 +202,7 @@ public:
                     {"name", c.name}, {"status", c.status}, {"detail", c.detail}
                 });
             }
-            std::cout << j.dump(2) << "\n";
+            std::cout << ::icmg::core::safeDump(j, 2) << "\n";
         } else if (quiet) {
             std::cout << (any_fail ? "FAIL" : (any_warn ? "WARN" : "OK")) << "\n";
         } else {

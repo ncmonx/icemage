@@ -17,6 +17,7 @@
 // malformed/truncated JSON both fall through to raw passthrough -- this
 // filter never invents a truncation that could hide real API data.
 #include "../base_filter.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -35,7 +36,7 @@ public:
         // fall through to the raw text unchanged -- never lose data.
         try {
             auto parsed = nlohmann::json::parse(raw_output);
-            r.output = parsed.dump();  // no indent arg = compact
+            r.output = ::icmg::core::safeDump(parsed);  // no indent arg = compact
             r.notes = "gh: JSON minified (pretty-print whitespace stripped, lossless)";
         } catch (const nlohmann::json::parse_error&) {
             r.output = raw_output;

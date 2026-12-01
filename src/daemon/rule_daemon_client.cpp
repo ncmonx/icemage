@@ -1,4 +1,5 @@
 #include "rule_daemon_client.hpp"
+#include "core/json_safe.hpp"
 #include "rule_daemon.hpp"
 #include "../core/exec_utils.hpp"
 #include <nlohmann/json.hpp>
@@ -120,7 +121,7 @@ EvalResult RuleDaemonClient::check(const std::string& tool,
     req["tool"]  = tool;
     req["file"]  = file;
     req["lines"] = lines;
-    auto raw = sendRaw(req.dump());
+    auto raw = sendRaw(::icmg::core::safeDump(req));
     if (raw.empty()) { EvalResult r; r.action = "ALLOW"; return r; }  // fail-open
     return parseResponse(raw);
 }
@@ -144,7 +145,7 @@ bool RuleDaemonClient::setStrict(bool on) {
     json req;
     req["tool"] = "SET_STRICT";
     req["on"]   = on;
-    auto raw = sendRaw(req.dump());
+    auto raw = sendRaw(::icmg::core::safeDump(req));
     return !raw.empty() && parseFramed(raw).find("OK") != std::string::npos;
 }
 
@@ -205,7 +206,7 @@ bool RuleDaemonClient::callHook(const std::string& op,
         json req;
         req["tool"]  = op;
         req["stdin"] = stdin_raw;
-        auto raw = sendRaw(req.dump());
+        auto raw = sendRaw(::icmg::core::safeDump(req));
         if (raw.empty()) return false;
         std::string body = parseFramed(raw);
         try {

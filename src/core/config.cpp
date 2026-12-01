@@ -1,5 +1,6 @@
 #include "config.hpp"
 #include "path_utils.hpp"
+#include "worktree_root.hpp"
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -87,7 +88,16 @@ std::string Config::globalDbPath() const {
 std::string Config::projectDbPath(const std::string& root) const {
     if (!project_db_override_.empty()) return project_db_override_;
     fs::path r = canonicalize(root);  // #174-class: no-throw (err126-safe)
+    // #299: a linked git worktree is the same repo -- share the main brain
+    // instead of creating (and locking) <worktree>/.icmg/data.db.
+    std::string shared = sharedWorktreeDbPath(r);
+    if (!shared.empty()) return shared;
     return (r / ".icmg" / "data.db").string();
+}
+
+std::string Config::projectIcmgDir() const {
+    fs::path dir = fs::path(projectDbPath(".")).parent_path();
+    return dir.empty() ? std::string(".icmg") : dir.string();  // ":memory:" override
 }
 
 std::string Config::logPath() const {

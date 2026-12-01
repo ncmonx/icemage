@@ -14,6 +14,7 @@
 // `icmg savings --html` can render a per-session detail table.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../context_budget.hpp"   // accurate API-usage % (--brief)
 #include <iterator>
@@ -544,7 +545,7 @@ private:
                 if (blk.contains("text")) bytes = (int64_t)blk["text"].get<std::string>().size();
             } else if (type == "tool_use") {
                 src = "tool-input:" + label;
-                if (blk.contains("input")) bytes = (int64_t)blk["input"].dump().size();
+                if (blk.contains("input")) bytes = (int64_t)::icmg::core::safeDump(blk["input"]).size();
             } else if (type == "tool_result") {
                 src = "tool-output";
                 if (blk.contains("content")) {
@@ -568,7 +569,7 @@ private:
             total += tok;
             std::string preview;
             if (blk.contains("text") && blk["text"].is_string()) preview = blk["text"].get<std::string>();
-            else if (blk.contains("input")) preview = blk["input"].dump();
+            else if (blk.contains("input")) preview = ::icmg::core::safeDump(blk["input"]);
             else if (!label.empty()) preview = label;
             entries.push_back({src, preview.substr(0, 80), tok});
         }

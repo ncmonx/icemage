@@ -4,6 +4,20 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.33.2
+
+**Three fixes.**
+
+- **#300 / #302:** text with invalid UTF-8 (for example a lone 0x97 byte from
+  a Windows-1252 file) no longer crashes JSON output with `type_error 316`.
+  Every JSON dump goes through one safe path that replaces bad bytes.
+- **#301 / #303:** concurrent writers no longer fail with "database is locked"
+  mid-transaction. Writes start with `BEGIN IMMEDIATE`, so they wait for the
+  lock up front instead of failing on a stale snapshot.
+- **#299:** a git worktree inside the project (for example `.wt/work`) shares
+  the main checkout's brain instead of creating its own `.icmg/data.db`, which
+  locked the folder and blocked `git worktree remove`.
+
 ## v2.33.1
 
 **Graph: no word-presence links from or to `.git/` and `.icmg/`.** v2.33.0

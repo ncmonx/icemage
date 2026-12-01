@@ -1,4 +1,5 @@
 #include "internals.hpp"
+#include "core/json_safe.hpp"
 #include "../memory_visibility.hpp"  // #288
 
 #include "../config.hpp"
@@ -364,14 +365,14 @@ static std::string denyJson(const std::string& reason) {
     out["hookSpecificOutput"]["hookEventName"] = "PreToolUse";
     out["hookSpecificOutput"]["permissionDecision"] = "deny";
     out["hookSpecificOutput"]["permissionDecisionReason"] = reason;
-    return out.dump();
+    return ::icmg::core::safeDump(out);
 }
 
 static std::string allowJson() {
     json out;
     out["hookSpecificOutput"]["hookEventName"] = "PreToolUse";
     out["hookSpecificOutput"]["permissionDecision"] = "allow";
-    return out.dump();
+    return ::icmg::core::safeDump(out);
 }
 
 // Audit-log a deny event to ~/.icmg/strict-denials.jsonl (existing log).
@@ -388,7 +389,7 @@ static void auditDeny(const std::string& tool, const std::string& target,
         e["tool"]   = tool;
         e["target"] = target;
         e["reason"] = reason;
-        f << e.dump() << "\n";
+        f << ::icmg::core::safeDump(e) << "\n";
     } catch (...) {}
 }
 
@@ -831,7 +832,7 @@ std::string runPreToolUseEditDisambig(const std::string& stdin_raw) {
     hook_out["hookSpecificOutput"]["hookEventName"]            = "PreToolUse";
     hook_out["hookSpecificOutput"]["permissionDecision"]       = "ask";
     hook_out["hookSpecificOutput"]["permissionDecisionReason"] = reason.str();
-    return hook_out.dump();
+    return ::icmg::core::safeDump(hook_out);
 }
 
 

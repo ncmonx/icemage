@@ -12,6 +12,7 @@
 //   text   — pass-through with byte cap
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
 #include "../../core/db.hpp"
@@ -315,7 +316,7 @@ private:
     std::string reduceJson(const std::string& body, size_t cap) {
         try {
             auto j = nlohmann::json::parse(body);
-            std::string pretty = j.dump(2);
+            std::string pretty = ::icmg::core::safeDump(j, 2);
             if (pretty.size() <= cap) return pretty;
             // Schema mode: keys + sample value per type.
             std::ostringstream os;
@@ -337,7 +338,7 @@ private:
             for (auto& [k, v] : j.items()) {
                 std::string p = path.empty() ? k : path + "." + k;
                 if (v.is_primitive()) {
-                    os << p << ": " << typeLabel(v) << " = " << v.dump() << "\n";
+                    os << p << ": " << typeLabel(v) << " = " << ::icmg::core::safeDump(v) << "\n";
                 } else if (v.is_array()) {
                     os << p << ": array[" << v.size() << "]\n";
                     if (!v.empty() && depth + 1 <= max_depth) {
@@ -397,7 +398,7 @@ private:
                 << "\"bytes_out\":" << bytes_out << ","
                 << "\"elapsed_ms\":" << elapsed_ms << ","
                 << "\"from_cache\":" << (from_cache ? "true" : "false") << ","
-                << "\"body\":" << nlohmann::json(body).dump() << "}\n";
+                << "\"body\":" << ::icmg::core::safeDump(nlohmann::json(body)) << "}\n";
         } else {
             *os << body;
             if (!body.empty() && body.back() != '\n') *os << "\n";

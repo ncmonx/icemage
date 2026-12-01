@@ -375,7 +375,7 @@ void RuleDaemon::buildDispatcher() {
         json out;
         out["action"] = "OK";
         if (!emit.empty()) out["emit"] = emit;
-        return out.dump();
+        return ::icmg::core::safeDump(out);
     };
     handlers_["hook_posttool_read"] = [](const std::string& body) {
         std::string stdin_raw;
@@ -387,7 +387,7 @@ void RuleDaemon::buildDispatcher() {
         json out;
         out["action"] = "OK";
         if (!emit.empty()) out["emit"] = emit;
-        return out.dump();
+        return ::icmg::core::safeDump(out);
     };
 
     // ram-brain: daemon-shared hot recall cache. Payload carried in "stdin".
@@ -456,7 +456,7 @@ std::string RuleDaemon::dispatch(const std::string& request_json) const {
         if (!r.message.empty()) res["message"] = r.message;
         if (!r.suggest.empty()) res["suggest"] = r.suggest;
         if (r.lines > 0)        res["lines"]   = r.lines;
-        return res.dump();
+        return ::icmg::core::safeDump(res);
 
     } catch (...) {
         return "{\"action\":\"ALLOW\"}";

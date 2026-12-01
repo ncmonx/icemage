@@ -1,6 +1,7 @@
 // Phase 21 Task 5b: icmg parallel — subprocess fan-out CLI.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/parallel.hpp"
 #include <iostream>
@@ -81,7 +82,7 @@ public:
                     {"stderr",      r.stderr_str}
                 });
             }
-            std::cout << arr.dump(2) << "\n";
+            std::cout << ::icmg::core::safeDump(arr, 2) << "\n";
             return agg_exit;
         }
 
@@ -113,7 +114,7 @@ public:
                     std::cout << r.stdout_str;
                 }
             } else {
-                std::cout << combined.dump(2) << "\n";
+                std::cout << ::icmg::core::safeDump(combined, 2) << "\n";
             }
         } else if (merge == "concat") {
             for (auto& r : results) {

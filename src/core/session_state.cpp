@@ -1,4 +1,5 @@
 #include "session_state.hpp"
+#include "core/json_safe.hpp"
 #include <fstream>
 #include <chrono>
 #include <filesystem>
@@ -52,7 +53,7 @@ void SessionState::save() {
         for (auto& s : seen_) arr.push_back(s);
         j["seen"] = arr;
         std::ofstream f(path_);
-        f << j.dump();
+        f << ::icmg::core::safeDump(j);
     } catch (...) {}
 }
 

@@ -8,6 +8,7 @@
 //       Print full content of one node by key.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
 #include "../../core/db.hpp"
@@ -23,7 +24,7 @@ namespace icmg::cli {
 
 static std::string escapeJson(const std::string& s) {
     json j = s;
-    std::string r = j.dump();
+    std::string r = ::icmg::core::safeDump(j);
     // dump includes surrounding quotes — strip them
     return r.substr(1, r.size() - 2);
 }
@@ -58,7 +59,7 @@ static int doMatch(ContextNodeStore& store, const std::vector<std::string>& args
         json out;
         out["hookSpecificOutput"]["hookEventName"] = "UserPromptSubmit";
         out["hookSpecificOutput"]["additionalContext"] = ctx;
-        std::cout << out.dump() << "\n";
+        std::cout << ::icmg::core::safeDump(out) << "\n";
     } else {
         // Plain: print title + content
         for (auto& n : nodes) {

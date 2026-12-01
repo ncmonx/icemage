@@ -6,6 +6,7 @@
 //   profile forget --zone Z --key K
 // Content-neutral capability: stores whatever text the user supplies.
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/persona_db.hpp"
 #include "../../core/global_db.hpp"
@@ -73,7 +74,7 @@ public:
             if (ph.recallExact(user, zone, query, exact)) {
                 if (js) {
                     nlohmann::json o = {{"match", "exact"}, {"response", exact}};
-                    std::cout << o.dump(2) << "\n";
+                    std::cout << ::icmg::core::safeDump(o, 2) << "\n";
                 } else {
                     std::cout << "[exact] " << exact << "\n";
                 }
@@ -85,7 +86,7 @@ public:
                 for (const auto& h : hits)
                     arr.push_back({{"match", "similar"}, {"prompt", h.prompt},
                                    {"response", h.response}});
-                std::cout << arr.dump(2) << "\n";
+                std::cout << ::icmg::core::safeDump(arr, 2) << "\n";
                 return 0;
             }
             if (hits.empty()) { std::cout << "(no similar prompt in history)\n"; return 0; }
@@ -120,7 +121,7 @@ public:
                     if (static_cast<int>(c.members.size()) >= minCount)
                         arr.push_back({{"count", c.members.size()},
                                        {"representative", c.representative}});
-                std::cout << arr.dump(2) << "\n";
+                std::cout << ::icmg::core::safeDump(arr, 2) << "\n";
                 return 0;
             }
             int shown = 0;
@@ -146,7 +147,7 @@ public:
             if (js) {
                 nlohmann::json o = {{"found", s.found}, {"score", s.score}};
                 if (s.found) { o["response"] = s.row.response; o["prompt"] = s.row.prompt; o["zone"] = s.row.zone; }
-                std::cout << o.dump(2) << "\n";
+                std::cout << ::icmg::core::safeDump(o, 2) << "\n";
                 return 0;
             }
             if (!s.found) { std::cout << "(no confident reuse; best score "
@@ -169,7 +170,7 @@ public:
                 for (const auto& r : rows)
                     arr.push_back({{"zone", r.zone}, {"prompt", r.prompt},
                                    {"response", r.response}, {"created_at", r.created_at}});
-                std::cout << arr.dump(2) << "\n";
+                std::cout << ::icmg::core::safeDump(arr, 2) << "\n";
                 return 0;
             }
             std::cout << "[qa-list] " << rows.size() << " prompt(s)"

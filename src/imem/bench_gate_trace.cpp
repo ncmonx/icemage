@@ -1,5 +1,6 @@
 // 2026-11-12: see bench_gate_trace.hpp.
 #include "bench_gate_trace.hpp"
+#include "core/json_safe.hpp"
 
 #include "../core/path_u8.hpp"
 
@@ -35,7 +36,7 @@ std::string gateTraceJson(const GateTrace& t) {
     j["pre"] = t.pre;
     j["post"] = t.post;
     j["gold"] = t.gold;
-    return j.dump();
+    return ::icmg::core::safeDump(j);
 }
 
 std::string gateTracePath() {

@@ -4,6 +4,7 @@
 // to a temp file + rename so corrupt state on crash impossible.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/exec_utils.hpp"
 #include "../../core/config.hpp"
@@ -136,7 +137,7 @@ public:
                     if (k.rfind(prefix, 0) == 0) {
                         std::cout << k.substr(prefix.size()) << " = ";
                         if (v.is_string()) std::cout << v.get<std::string>();
-                        else               std::cout << v.dump();
+                        else               std::cout << ::icmg::core::safeDump(v);
                         std::cout << "\n";
                         ++n;
                     }
@@ -215,7 +216,7 @@ private:
             node->erase(parts.back());
             // Atomic write
             fs::path tmp = path; tmp += ".tmp";
-            { std::ofstream out(tmp); out << j.dump(2) << "\n"; }
+            { std::ofstream out(tmp); out << ::icmg::core::safeDump(j, 2) << "\n"; }
             fs::rename(tmp, path);
             std::cout << "unset " << key << "\n";
             return 0;

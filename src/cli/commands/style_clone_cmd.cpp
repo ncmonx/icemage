@@ -13,6 +13,7 @@
 // touch any target. Pass `--write` to mutate.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
 #include "../../core/db.hpp"
@@ -293,7 +294,7 @@ private:
             "    structural_hash = excluded.structural_hash, "
             "    node_count = excluded.node_count, "
             "    updated_at = strftime('%s','now')",
-            {name, ref, tree.detected_lang, j.dump(), class_tokens,
+            {name, ref, tree.detected_lang, ::icmg::core::safeDump(j), class_tokens,
              hash, std::to_string(tree.node_count)});
 
         std::cout << "style-clone extract: cached '" << name

@@ -8,6 +8,7 @@
 // Cross-platform: Windows uses CreatePipe + CreateProcess; POSIX uses pipe + fork.
 
 #include "embedder.hpp"
+#include "core/json_safe.hpp"
 #include "../core/logger.hpp"
 #include <nlohmann/json.hpp>
 #include <iostream>
@@ -98,7 +99,7 @@ public:
     std::vector<float> embed(const std::string& text) override {
         if (!alive_) return {};
         json req = {{"op", "embed"}, {"id", ++req_id_}, {"text", text}};
-        if (!sendLine(req.dump())) { shutdown(); return {}; }
+        if (!sendLine(::icmg::core::safeDump(req))) { shutdown(); return {}; }
         // Skip non-JSON / unmatched-id lines (defensive against late warnings).
         std::string line;
         for (int i = 0; i < 50; ++i) {

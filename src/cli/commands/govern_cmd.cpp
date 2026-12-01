@@ -7,6 +7,7 @@
 //   govern advise --fill <pct> : band-rate-limited idle-compact nudge (C5; advisory only).
 // Zero-model, deterministic. Pure cores: working_set.hpp, ws_snapshot.hpp, compact_advisor.hpp.
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
 #include "../../core/db.hpp"
@@ -85,7 +86,7 @@ public:
             std::int64_t ts = (std::int64_t)std::time(nullptr);
             db.run("INSERT OR REPLACE INTO working_set_snapshot"
                    "(session_id, ts, manifest_json, pinned_json) VALUES(?,?,?,?)",
-                   {sessionId(), std::to_string(ts), mj.dump(), pj.dump()});
+                   {sessionId(), std::to_string(ts), ::icmg::core::safeDump(mj), ::icmg::core::safeDump(pj)});
             std::cout << "[govern snapshot] session " << sessionId() << ": "
                       << m.nodeIds.size() << " ids (" << m.pinnedIds.size()
                       << " pinned) saved.\n";

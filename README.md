@@ -86,6 +86,7 @@ The AI keeps its full intelligence. Your wallet keeps more of its money.
 
 ## ✨ What's new
 
+- **v2.33.2** — **Fixes.** Invalid UTF-8 no longer crashes JSON output (#300); concurrent writes use `BEGIN IMMEDIATE`, no more mid-transaction "database is locked" (#301); git worktrees inside a project share the main `.icmg` brain instead of locking their own (#299).
 - **v2.33.1** — **Graph follow-up.** `.git/`, `.icmg/`, `.svn/`, `.hg/` are metadata, not vendored code: no word-presence `uses` edges from or to them (`.git/logs/HEAD` no longer "uses" `third_party` headers). Run `icmg graph scan . --force` once. Windows exe FileVersion is correct again.
 - **v2.33.0** — **Search lands the right file the first time.** `icmg find` now ranks the file that DEFINES a name above tests that call it and above huge doc-heavy files (BM25, word-start matches, file-name and definition bonus): on 18 real queries the right file is first 17 times, up from 0. The graph no longer links your code to `third_party`/out-of-project files by a shared word, and a miss in `find`, `find --name` or `recall` (on a code name) prints the next command to try.
 - **v2.32.1** — **#295 + #294.** `icmg run` passes argv to the child byte for byte: quoted heredocs, backticks and `$` are never run by an outer shell, `--stream` shares that path and returns the real exit code, and bare `bash.exe` resolves via `PATH` like your shell (not the WSL shim). Secrets no longer leak into auto keywords/abbreviations; `icmg mcp serve --tools a,b` allowlist and `--no-network`.
