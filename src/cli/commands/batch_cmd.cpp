@@ -7,6 +7,7 @@
 // `claude api batch create batch.json` (or any compatible client).
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../batch_builder.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
@@ -101,11 +102,11 @@ public:
         if (!out_path.empty()) {
             std::ofstream f(out_path);
             if (!f) { std::cerr << "icmg batch: cannot write " << out_path << "\n"; return 2; }
-            f << out.dump(2) << "\n";
+            f << ::icmg::core::safeDump(out, 2) << "\n";
             std::cerr << "[icmg batch] " << tasks.size() << " requests → "
                       << out_path << " (estimated 50% discount via Batch API)\n";
         } else {
-            std::cout << out.dump(2) << "\n";
+            std::cout << ::icmg::core::safeDump(out, 2) << "\n";
             std::cerr << "[icmg batch] " << tasks.size() << " requests emitted "
                       << "(estimated 50% discount via Batch API)\n";
         }

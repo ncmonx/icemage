@@ -19,6 +19,7 @@
 // send. No telemetry, no auto-submit without consent.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/version.hpp"
 #include "../../core/path_utils.hpp"
@@ -135,7 +136,7 @@ int doAutoCapture(const std::vector<std::string>& args) {
         std::cerr << "bug-report: cannot write pending log at " << pf.string() << "\n";
         return 1;
     }
-    f << entry.dump() << "\n";
+    f << ::icmg::core::safeDump(entry) << "\n";
     return 0;
 }
 

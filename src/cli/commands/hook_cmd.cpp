@@ -1005,7 +1005,7 @@ private:
             if (st) { try { spill_threshold = std::stoll(st); } catch (...) {} }
             if (spill_threshold > 0 && (int64_t)sz >= spill_threshold) {
                 std::error_code ec;
-                fs::path spill_dir = fs::path(".icmg") / "spill";
+                fs::path spill_dir = fs::path(core::Config::instance().projectIcmgDir()) / "spill";  // #299
                 fs::create_directories(spill_dir, ec);
                 auto t = std::chrono::system_clock::now().time_since_epoch();
                 auto ts = std::chrono::duration_cast<std::chrono::seconds>(t).count();

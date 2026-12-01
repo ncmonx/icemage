@@ -11,6 +11,7 @@
 #include "command_learn.hpp"         // D6b: auto-router (learned verdict -> mode)
 #include "../wasm/wasm_registry.hpp"
 #include "../core/registry.hpp"
+#include "../core/config.hpp"     // #299 projectIcmgDir
 #include "../core/turn_cache.hpp"
 #include "../core/posix_compat.hpp"  // v1.41.x MSVC popen/pclose shim
 #include <cctype>
@@ -443,7 +444,7 @@ int Tkil::runFiltered(const std::string& command, bool raw, bool json,
         if (actual_pct >= min_shrink_pct && !combined.empty()) {
             try {
                 namespace fs = std::filesystem;
-                fs::path spill_dir = fs::path(".icmg") / "spill";
+                fs::path spill_dir = fs::path(core::Config::instance().projectIcmgDir()) / "spill";
                 std::error_code ec;
                 fs::create_directories(spill_dir, ec);
                 auto ts = std::chrono::duration_cast<std::chrono::seconds>(

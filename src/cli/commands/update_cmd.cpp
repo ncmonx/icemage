@@ -8,6 +8,7 @@
 // Hard-coded host github.com. No auto-cron — explicit user invocation only.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../defender_decision.hpp"   // v1.75 #187: idempotent Defender gate
 #include "../update_swap.hpp"         // #277: rollback never loses the exe
 #include "../../core/registry.hpp"
@@ -1273,7 +1274,7 @@ private:
         }
         try {
             auto j = json::parse(res.out);
-            if (json_out) { std::cout << j.dump(2) << "\n"; return 0; }
+            if (json_out) { std::cout << ::icmg::core::safeDump(j, 2) << "\n"; return 0; }
             std::cout << "═══ " << j.value("name", tag) << " ═══\n"
                       << j.value("body", "") << "\n";
         } catch (...) {
@@ -1305,7 +1306,7 @@ private:
                 std::cout << "[\n";
                 for (size_t i = 0; i < in_range.size(); ++i) {
                     if (i) std::cout << ",\n";
-                    std::cout << in_range[i].dump(2);
+                    std::cout << ::icmg::core::safeDump(in_range[i], 2);
                 }
                 std::cout << "\n]\n";
                 return 0;

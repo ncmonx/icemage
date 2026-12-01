@@ -13,6 +13,7 @@
 // Exit codes: 0=ALLOW/WARN, 2=BLOCK (hook deny), 1=error
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../daemon/rule_daemon_client.hpp"
 #include <iostream>
@@ -79,7 +80,7 @@ public:
             out["hookSpecificOutput"]["hookEventName"]   = "PreToolUse";
             out["hookSpecificOutput"]["additionalContext"] =
                 "icmg hint [" + tool + "]: " + result.message;
-            std::cout << out.dump() << "\n";
+            std::cout << ::icmg::core::safeDump(out) << "\n";
             return 0;
         }
 
@@ -89,7 +90,7 @@ public:
             out["hookSpecificOutput"]["hookEventName"]           = "PreToolUse";
             out["hookSpecificOutput"]["permissionDecision"]       = "deny";
             out["hookSpecificOutput"]["permissionDecisionReason"] = result.message;
-            std::cout << out.dump() << "\n";
+            std::cout << ::icmg::core::safeDump(out) << "\n";
             return 2;  // non-zero exit → hook deny
         }
 

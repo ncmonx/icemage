@@ -1,5 +1,6 @@
 // 2026-10-29: benchmark runner -- see bench_dataset_run.hpp.
 #include "bench_dataset_run.hpp"
+#include "core/json_safe.hpp"
 
 #include "bench_embed_pool.hpp"
 #include "bench_pipeline.hpp"
@@ -100,7 +101,7 @@ std::vector<BenchQResult> runCorpusImpl(const BenchCorpus& corpus,
     // Undated docs must stay visible to every question (valid_from=0 would
     // default to "now" and hide them behind any historical as_of).
     std::map<int64_t, std::string> nodeToDoc;
-    db.run("BEGIN");
+    db.run(core::kBeginWrite);
     for (size_t di = 0; di < docs.size(); ++di) {
         const auto& d = docs[di];
         if (d.text.empty()) continue;
@@ -321,7 +322,7 @@ std::string formatBenchReport(const BenchFileReport& rep, const std::vector<int>
                 j["questions"].push_back({{"id", r.id}, {"category", r.category},
                                           {"skipped", r.skipped}, {"ranked", r.ranked}});
         }
-        return j.dump(2) + "\n";
+        return ::icmg::core::safeDump(j, 2) + "\n";
     }
 
     std::ostringstream o;

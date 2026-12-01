@@ -9,6 +9,7 @@
 //
 // Phase outputs printed as JSONL for hook consumers + machine-parseable status.
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/exec_utils.hpp"
 
@@ -73,7 +74,7 @@ json loadState() {
 
 void saveState(const json& j) {
     std::ofstream f(stateFile());
-    f << j.dump(2);
+    f << ::icmg::core::safeDump(j, 2);
 }
 
 void markPhase(json& s, const std::string& phase, const std::string& evidence) {

@@ -15,6 +15,7 @@
 //       DELETE rows older than N days. Fail-hard: rc=1 with stderr on bad args.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
 #include "../../core/db.hpp"
@@ -172,7 +173,7 @@ public:
                                  obj["session_id"] = row.size() > 6 ? row[6] : "";
                                  arr.push_back(obj);
                              });
-                    std::cout << arr.dump(2) << "\n";
+                    std::cout << ::icmg::core::safeDump(arr, 2) << "\n";
                 } else {
                     db.query(sql, {task, std::to_string(limit)},
                              [&](const core::Row& row) {
@@ -230,7 +231,7 @@ public:
                         obj["session_id"] = row.size() > 6 ? row[6] : "";
                         arr.push_back(obj);
                     });
-                    std::cout << arr.dump(2) << "\n";
+                    std::cout << ::icmg::core::safeDump(arr, 2) << "\n";
                 } else {
                     db.query(sql, params, [&](const core::Row& row) {
                         std::string id       = row.size() > 0 ? row[0] : "?";

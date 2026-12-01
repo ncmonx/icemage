@@ -17,6 +17,7 @@
 //   }
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
 #include "../../core/db.hpp"
@@ -135,14 +136,14 @@ private:
         std::string body_hash = hashFile(ref);
 
         if (save_as.empty()) {
-            std::cout << m.dump(2) << "\n";
+            std::cout << ::icmg::core::safeDump(m, 2) << "\n";
         } else {
             db.run("INSERT INTO templates(name, source_path, manifest_json, body_hash, memoir_id, updated_at) "
                    "VALUES(?,?,?,?,?,strftime('%s','now')) "
                    "ON CONFLICT(name) DO UPDATE SET source_path=excluded.source_path, "
                    "manifest_json=excluded.manifest_json, body_hash=excluded.body_hash, "
                    "memoir_id=excluded.memoir_id, updated_at=excluded.updated_at",
-                   {save_as, ref, m.dump(), body_hash,
+                   {save_as, ref, ::icmg::core::safeDump(m), body_hash,
                     memoir_id.empty() ? "" : memoir_id});
             std::cout << "Saved template '" << save_as << "' from " << ref
                       << " (" << syms.size() << " symbols, " << markers.size()
@@ -183,7 +184,7 @@ private:
         db.query("SELECT manifest_json FROM templates WHERE name=?", {name},
                  [&](const core::Row& r) { if (!r.empty()) mj = r[0]; });
         if (mj.empty()) { std::cerr << "Not found: " << name << "\n"; return 1; }
-        std::cout << json::parse(mj).dump(2) << "\n";
+        std::cout << ::icmg::core::safeDump(json::parse(mj), 2) << "\n";
         return 0;
     }
 
@@ -275,7 +276,7 @@ private:
             out["missing"]  = json::array();
             for (auto& [n, k] : missing)
                 out["missing"].push_back({{"name", n}, {"kind", k}});
-            std::cout << out.dump() << "\n";
+            std::cout << ::icmg::core::safeDump(out) << "\n";
         } else {
             std::cout << "Template apply check: " << name << " -> " << to << "\n";
             std::cout << "  MISSING (" << missing.size() << "):";

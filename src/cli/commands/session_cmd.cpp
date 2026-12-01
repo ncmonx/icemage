@@ -3,6 +3,7 @@
 // from other concurrent sessions on the same machine.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
 #include "../../core/db.hpp"          // v2.0.0 Phase 4: agent_leases DB
@@ -48,7 +49,7 @@ static void saveActiveWork(const json& j) {
     auto p = activeWorkPath();
     fs::create_directories(p.parent_path());
     std::ofstream f(p);
-    f << j.dump(2) << "\n";
+    f << ::icmg::core::safeDump(j, 2) << "\n";
 }
 
 static std::string hostName() {

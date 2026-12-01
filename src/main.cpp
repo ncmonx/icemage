@@ -20,6 +20,7 @@
 #include "core/dll_trace.hpp"
 #include "core/openssl_rng.hpp"
 #include "core/throw_site.hpp"
+#include "core/worktree_root.hpp"
 #include "cli/dispatcher.hpp"
 #include "mcp/server.hpp"
 #include "mcp/mcp_toolset.hpp"   // #292 --read-only
@@ -140,6 +141,9 @@ static void autoBootstrapProject(const std::vector<std::string>& args) {
     auto cwd = fs::current_path();
     if (fs::exists(cwd / ".icmg")) return;
     if (!fs::exists(cwd / ".claude") && !fs::exists(cwd / ".git")) return;
+    // #299: a linked worktree shares the main checkout's brain -- never init
+    // a second .icmg (and its locked data.db) inside it.
+    if (!icmg::core::sharedWorktreeDbPath(cwd).empty()) return;
     icmg::core::safeExecShell(
         "icmg init --install-hooks --force --no-agents --no-embedder "
         "--no-scan --no-backup --no-maintain --no-mirror "

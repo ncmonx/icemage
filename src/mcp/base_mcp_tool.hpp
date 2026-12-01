@@ -1,5 +1,6 @@
 #pragma once
 #include "../core/db.hpp"
+#include "core/json_safe.hpp"
 #include "../core/tool_call_cache.hpp"
 #include "../core/rate_limiter.hpp"   // v1.72 Security: MCP rate limiting
 #include "tool_annotations.hpp"       // v2.20 MCP: behavioral tool hints
@@ -51,14 +52,14 @@ public:
         validateArgs(args);
         if (isMutating()) return callImpl(args, db);
         // Cache key = tool name + canonical args dump.
-        std::string args_norm = args.is_null() ? "" : args.dump();
+        std::string args_norm = args.is_null() ? "" : ::icmg::core::safeDump(args);
         std::string key = "mcp:" + name();
         core::ToolCallCache cache(db);
         if (auto hit = cache.lookup(key, args_norm)) {
             try { return json::parse(*hit); } catch (...) {}
         }
         json out = callImpl(args, db);
-        try { cache.store(key, args_norm, out.dump(), 300); } catch (...) {}
+        try { cache.store(key, args_norm, ::icmg::core::safeDump(out), 300); } catch (...) {}
         return out;
     }
 

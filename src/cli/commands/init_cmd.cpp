@@ -14,6 +14,7 @@
 // keys in settings.local.json.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../presence_hook.hpp"   // me-everywhere heartbeat hook template
 #include "../tool_wiring.hpp"     // G6: --all-tools multi-host CLI wiring
 #include "../mcp_wiring.hpp"      // 2026-10: MCP server auto-registration per host
@@ -2017,7 +2018,7 @@ private:
                         int rmN = core::removeStaleSnapshotHooks(scfg);
                         bool sl = core::ensureStatusLine(scfg, "icmg statusline");
                         if (rmN > 0 || sl) {
-                            std::ofstream so(ps); so << scfg.dump(2) << "\n";
+                            std::ofstream so(ps); so << ::icmg::core::safeDump(scfg, 2) << "\n";
                             if (rmN > 0) std::cout << "  cleanup: dropped " << rmN << " stale python precompact hook entry(ies)\n";
                             if (sl)      std::cout << "  + statusLine: icmg statusline (context budget in CC status bar)\n";
                         }
@@ -2046,7 +2047,7 @@ private:
                 }
                 if (ok && core::ensureTerminalFileLinksOff(vcfg)) {
                     fs::create_directories(vsdir, _vsec);
-                    std::ofstream vo(vs); vo << vcfg.dump(2) << "\n";
+                    std::ofstream vo(vs); vo << ::icmg::core::safeDump(vcfg, 2) << "\n";
                     std::cout << "  + .vscode/settings.json enableFileLinks=off (stops B:/ drive-link popup; opt-out ICMG_NO_IDE_LINKFIX)\n";
                 }
             } catch (...) { /* best-effort */ }
@@ -2182,7 +2183,7 @@ private:
             }
             try {
                 std::ofstream gsOut(gsPath);
-                gsOut << gsCfg.dump(2) << "\n";
+                gsOut << ::icmg::core::safeDump(gsCfg, 2) << "\n";
                 std::cout << "  + .claude/settings.json: PreToolUse:Grep hook (grep-hook.js)\n";
             } catch (...) { /* best-effort */ }
         }
@@ -2614,7 +2615,7 @@ private:
         // ofstream truncated the file before dump() threw, leaving 0 bytes.
         std::string rendered;
         try {
-            rendered = cfg.dump(2) + "\n";
+            rendered = ::icmg::core::safeDump(cfg, 2) + "\n";
         } catch (const std::exception& e) {
             std::cerr << "  ! .claude/settings.local.json NOT changed: " << e.what() << "\n";
             return n;
@@ -2675,7 +2676,7 @@ private:
                                 }
                             }
                             std::ofstream out(proj_settings);
-                            out << proj_cfg.dump(2) << "\n";
+                            out << ::icmg::core::safeDump(proj_cfg, 2) << "\n";
                             std::cout << "  + .claude/settings.json (sanitized python3 -> bash)\n";
                             ++n;
                         }
@@ -2935,7 +2936,7 @@ private:
                 }
                 entry["hooks"] = json::array({{{"type", "command"}, {"command", hook_cmd}, {"shell", "bash"}}});
                 std::ofstream out(global_settings);
-                out << gcfg.dump(2) << "\n";
+                out << ::icmg::core::safeDump(gcfg, 2) << "\n";
                 std::cout << "  + ~/.claude/settings.json (icmg-first Read|Glob|Grep hook updated)\n";
                 return 1;
             }
@@ -2949,7 +2950,7 @@ private:
         });
 
         std::ofstream out(global_settings);
-        out << gcfg.dump(2) << "\n";
+        out << ::icmg::core::safeDump(gcfg, 2) << "\n";
         std::cout << "  + ~/.claude/settings.json (icmg-first Read|Glob|Grep hook installed)\n";
         return 1;
     }

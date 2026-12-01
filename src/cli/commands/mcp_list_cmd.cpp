@@ -5,6 +5,7 @@
 // queries the registry directly.
 
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../mcp/base_mcp_tool.hpp"
 #include "../../mcp/tool_budget.hpp"
@@ -64,7 +65,7 @@ public:
                 mcp::ToolSchemaInfo si;
                 si.name        = n;
                 si.description = handler->description();
-                si.schema_json = handler->schema().dump();
+                si.schema_json = ::icmg::core::safeDump(handler->schema());
                 infos.push_back(std::move(si));
             }
             auto rep = mcp::analyzeToolBudget(infos);

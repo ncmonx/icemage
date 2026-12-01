@@ -11,6 +11,7 @@
 //   "nested": {...}    → recurse
 
 #include "../../core/registry.hpp"
+#include "core/json_safe.hpp"
 #include "../base_command.hpp"
 #include "../../core/stdin_util.hpp"
 #include <iostream>
@@ -130,7 +131,7 @@ public:
         }
 
         json schema = schemafy(input, 0, max_depth);
-        std::cout << schema.dump(2) << "\n";
+        std::cout << ::icmg::core::safeDump(schema, 2) << "\n";
         return 0;
     }
 };

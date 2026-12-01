@@ -22,6 +22,7 @@
 
 #include "../base_command.hpp"
 #include "../../core/registry.hpp"
+#include "../../core/config.hpp"
 #include "../../core/rule_telemetry.hpp"
 #include "../recall_gate.hpp"
 #include "../think_directive.hpp"
@@ -37,8 +38,8 @@ namespace icmg::cli {
 
 namespace {
 
-fs::path complexMarker()  { return fs::path(".icmg") / "recallgate-complex";  }
-fs::path recalledMarker() { return fs::path(".icmg") / "recallgate-recalled"; }
+fs::path complexMarker()  { return fs::path(core::Config::instance().projectIcmgDir()) / "recallgate-complex";  }
+fs::path recalledMarker() { return fs::path(core::Config::instance().projectIcmgDir()) / "recallgate-recalled"; }
 
 void touch(const fs::path& p) {
     std::error_code ec;

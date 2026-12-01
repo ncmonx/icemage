@@ -24,6 +24,9 @@ public:
     void        setVerbose(bool v) { verbose_ = v; }
     std::string globalDbPath()                     const;
     std::string projectDbPath(const std::string& root) const;
+    // Folder holding the cwd project's DB (#299: the main checkout's .icmg when
+    // cwd is a linked worktree). Use for every per-project side file.
+    std::string projectIcmgDir() const;
     std::string logPath()    const;
 
     // --project override: set before dispatch, commands pick it up transparently.

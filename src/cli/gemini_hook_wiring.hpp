@@ -14,6 +14,7 @@
 // gemini` translates both the input field names and the output schema).
 
 #include <string>
+#include "core/json_safe.hpp"
 #include <filesystem>
 #include <fstream>
 #include <system_error>
@@ -127,7 +128,7 @@ inline bool wireGeminiHooks(const std::filesystem::path& settingsPath) {
     fs::create_directories(settingsPath.parent_path(), ec);
     std::ofstream out(settingsPath, std::ios::binary | std::ios::trunc);
     if (!out) return false;
-    out << cfg.dump(2) << "\n";
+    out << ::icmg::core::safeDump(cfg, 2) << "\n";
     out.close();
     return (bool)out;
 }

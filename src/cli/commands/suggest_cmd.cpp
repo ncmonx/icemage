@@ -4,6 +4,7 @@
 // the pure model-free promptJaccard scorer.
 //   icmg suggest "trace what depends on this function"  [--top N] [--json]
 #include "../base_command.hpp"
+#include "core/json_safe.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/command_suggest.hpp"
 #include "../registry_docs.hpp"
@@ -60,7 +61,7 @@ public:
         if (js) {
             nlohmann::json arr = nlohmann::json::array();
             for (const auto& h : hits) arr.push_back({{"command", h.name}, {"score", h.score}});
-            std::cout << arr.dump(2) << "\n";
+            std::cout << ::icmg::core::safeDump(arr, 2) << "\n";
             return 0;
         }
         if (hits.empty()) {
