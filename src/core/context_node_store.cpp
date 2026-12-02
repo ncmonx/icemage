@@ -94,7 +94,12 @@ int64_t ContextNodeStore::upsert(const ContextNode& in) {
             std::to_string(ts), std::to_string(ts)
         }
     );
-    return db_.lastInsertId();
+    // Not lastInsertId(): it is unchanged on the ON CONFLICT DO UPDATE path,
+    // so it named another row (skill index wrote chunks under it).
+    int64_t id = 0;
+    db_.query("SELECT id FROM context_nodes WHERE node_key=? LIMIT 1", {node.node_key},
+              [&](const Row& r) { if (!r.empty()) try { id = std::stoll(r[0]); } catch (...) {} });
+    return id;
 }
 
 std::optional<ContextNode> ContextNodeStore::get(const std::string& node_key) const {

@@ -4,6 +4,20 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.33.3
+
+**`icmg skill index` fix.**
+
+- Re-running `skill index` no longer re-embeds hundreds of skills. Root cause:
+  `ContextNodeStore::upsert` returned a stale row id when the skill already
+  existed, so chunks were written under (and deleted from) another skill.
+  It now returns the real id.
+- `~/.claude/plugins` is no longer walked twice, the embedding model loads
+  once per run, unchanged skills are skipped, and embedding runs outside the
+  database lock with one short write per skill.
+- Measured on ~1300 skill files: one healing run, then 11 s with 0 updated
+  (was 10+ minutes every run).
+
 ## v2.33.2
 
 **Three fixes.**

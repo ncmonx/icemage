@@ -80,6 +80,22 @@ TEST("context_nodes: upsert is idempotent (UPSERT ON CONFLICT)") {
     ASSERT_EQ(store.count(), 1);
 }
 
+TEST("context_nodes: upsert returns the row id on the UPDATE path too") {
+    // `skill index` writes chunks under this id; sqlite3_last_insert_rowid
+    // does not change on ON CONFLICT DO UPDATE, so chunks landed on (and
+    // deleted) another skill's row and every run re-embedded hundreds.
+    auto db = makeTestDb();
+    applyMigration(db);
+    ContextNodeStore store(db);
+
+    int64_t a = store.upsert(makeNode("skill-a", "A", "a1"));
+    int64_t b = store.upsert(makeNode("skill-b", "B", "b1"));
+    ASSERT_TRUE(a != b);
+    ASSERT_EQ(store.upsert(makeNode("skill-a", "A", "a2")), a);
+    ASSERT_EQ(store.get("skill-a")->id, a);
+    ASSERT_EQ(store.upsert(makeNode("skill-b", "B", "b2")), b);
+}
+
 TEST("context_nodes: list all + tier filter") {
     auto db = makeTestDb();
     applyMigration(db);

@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.28)
 # Modules-capable on Win. MSYS2 mingw64 (libstdc++) NOT yet.
 # Set UNCONDITIONAL before project() -- harmless when ICMG_USE_MODULES=OFF.
 set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "451f2fe2-a8a2-47c3-bc32-94786d8fc91b")
-project(icmg VERSION 2.33.2 LANGUAGES CXX C)
+project(icmg VERSION 2.33.3 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 23)  # v1.40.0 M1+: bumped 20 -> 23 per phased plan  # v1.40.0 M1: bumped from 17 -- enables std::format/expected/concepts/ranges
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -916,6 +916,9 @@ add_icmg_test(test_nul_sweep       tests/core/test_nul_sweep.cpp)  # 2026-07-16:
 add_icmg_test(test_hook_cmd        tests/cli/test_hook_cmd.cpp)
 add_icmg_test(test_bench_cmd       tests/cli/test_bench_cmd.cpp)
 add_icmg_test(test_skill_index_cmd tests/cli/test_skill_index_cmd.cpp)
+add_icmg_test(test_skill_index_plan tests/cli/test_skill_index_plan.cpp)        # skill index dedupe + skip-unchanged
+add_icmg_test(test_context_nodes   tests/core/test_context_nodes.cpp)           # upsert returns the real row id
+add_icmg_test(test_bench_skill_embed tests/embed/test_bench_skill_embed.cpp)   # opt-in: skill index per-chunk cost
 add_icmg_test(test_skill_content   tests/cli/test_skill_content.cpp)
 add_icmg_test(test_find_name       tests/cli/test_find_name.cpp)
 add_icmg_test(test_find_traverse   tests/cli/test_find_traverse.cpp)

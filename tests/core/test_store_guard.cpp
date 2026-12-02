@@ -165,6 +165,17 @@ TEST("guard: PRE_STORE hooks never see the raw secret") {
     ASSERT_TRUE(seen.find("Hk0okSecret77") == std::string::npos);
 }
 
+TEST("guard: quiet mask gives the same text as a loud mask") {
+    // `skill index` compares the stored (masked) content against a quiet
+    // guard of the fresh file; both must agree or unchanged skills churn.
+    std::string loud  = std::string("token ") + kAwsKey;
+    std::string quiet = loud;
+    core::guardFields({&loud}, core::SecretMode::Mask, "store");
+    auto types = core::guardFields({&quiet}, core::SecretMode::Mask, "store", /*quiet=*/true);
+    ASSERT_TRUE(!types.empty());
+    ASSERT_EQ(quiet, loud);
+}
+
 #ifndef ICMG_MONO_TEST
 int main() { return icmg::test::run_all(); }
 #endif
