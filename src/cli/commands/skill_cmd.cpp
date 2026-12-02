@@ -20,11 +20,13 @@
 #include "../../core/config.hpp"
 #include "../../core/db.hpp"
 #include "../../core/context_node_store.hpp"
+#include "../../core/store_guard.hpp"   // #292 secret filter (skip-unchanged compare)
 #include "../../core/token_counter.hpp"
 #include "../../imem/skill_chunker.hpp"
 #include "../../embed/embedder.hpp"
 #include "skill_recall.hpp"
 #include "skill_content.hpp"
+#include "skill_index_plan.hpp"
 #include "../../wasm/wasm_skill.hpp"
 #include "../../wasm/wasm_extractor.hpp"
 #include "../../wasm/wasm_runtime.hpp"
@@ -181,10 +183,9 @@ static std::vector<std::string> collectSkillFiles(const std::string& extra_dir =
 
     const char* home = std::getenv("USERPROFILE");
     if (!home) home = std::getenv("HOME");
-    if (home) {
-        search_dirs.push_back(std::string(home) + "/.claude");
-        search_dirs.push_back(std::string(home) + "/.claude/plugins");
-    }
+    // ~/.claude/plugins lives inside ~/.claude: walking both processed every
+    // plugin skill twice. dedupeSkillFiles() also covers an overlapping --dir.
+    if (home) search_dirs.push_back(std::string(home) + "/.claude");
     search_dirs.push_back(".claude");
     if (!extra_dir.empty()) search_dirs.push_back(extra_dir);
 
@@ -220,7 +221,7 @@ static std::vector<std::string> collectSkillFiles(const std::string& extra_dir =
             } catch (const std::exception&) { continue; }
         }
     }
-    return files;
+    return dedupeSkillFiles(files);
 }
 
 // ---- subcommands -----------------------------------------------------------
@@ -231,51 +232,75 @@ static std::vector<std::string> collectSkillFiles(const std::string& extra_dir =
 // skill_id: the integer rowid in context_nodes.
 // node_key: used as prefix for chunk parent_path.
 // content: full markdown text of the skill.
-static void upsertChunks(Db& db, const std::string& skill_id_str,
-                          const std::string& node_key,
-                          const std::string& content) {
-    // Delete existing chunks for this skill.
+// One chunk ready to insert: split + embedded, no DB access.
+struct PreparedChunk {
+    std::string parent_path, heading, content;
+    size_t tokens = 0;
+    std::vector<float> vec;  // 384-dim MiniLM, or empty
+};
+
+// Split + embed. Slow (model run), so callers do it OUTSIDE a write
+// transaction. embedder: built ONCE by the caller (loading the model per
+// skill dominated `skill index` time); nullptr = no embeddings.
+static std::vector<PreparedChunk> prepareChunks(const std::string& node_key,
+                                                const std::string& content,
+                                                icmg::embed::Embedder* embedder) {
+    std::vector<PreparedChunk> out;
+    for (auto& chunk : icmg::imem::SkillChunker::split(content, node_key)) {
+        PreparedChunk pc;
+        pc.parent_path = chunk.parent_path;
+        pc.heading     = chunk.heading;
+        pc.content     = chunk.content;
+        pc.tokens      = icmg::core::estimateTokens(chunk.content);
+        if (embedder && embedder->available() && !chunk.content.empty())
+            pc.vec = embedder->embed(chunk.content);
+        out.push_back(std::move(pc));
+    }
+    return out;
+}
+
+// Replace all chunks of a skill (skill_id = context_nodes rowid). DB only.
+static void writeChunks(Db& db, const std::string& skill_id_str,
+                        const std::vector<PreparedChunk>& chunks) {
     db.run("DELETE FROM skill_chunks WHERE skill_id=?", {skill_id_str});
-
-    // Lazy-construct embedder — returns nullptr if ONNX/python unavailable.
-    auto embedder = icmg::embed::makeEmbedder();
-
-    auto chunks = icmg::imem::SkillChunker::split(content, node_key);
-    for (auto& chunk : chunks) {
-        size_t tokens = icmg::core::estimateTokens(chunk.content);
-
-        // Compute embedding BLOB (384-dim MiniLM → 1536 bytes).
-        // Bind NULL when embedder unavailable, content empty, or dim wrong.
-        std::vector<float> vec;
-        if (embedder && embedder->available() && !chunk.content.empty()) {
-            vec = embedder->embed(chunk.content);
-        }
-
-        const char* sql =
-            "INSERT INTO skill_chunks(skill_id, parent_path, heading, content, token_count, embedding)"
-            " VALUES (?, ?, ?, ?, ?, ?)";
-
-        auto* raw = db.handle();
+    const char* sql =
+        "INSERT INTO skill_chunks(skill_id, parent_path, heading, content, token_count, embedding)"
+        " VALUES (?, ?, ?, ?, ?, ?)";
+    auto* raw = db.handle();
+    for (auto& c : chunks) {
         sqlite3_stmt* stmt = nullptr;
         if (sqlite3_prepare_v2(raw, sql, -1, &stmt, nullptr) != SQLITE_OK) continue;
-
         sqlite3_bind_text(stmt, 1, skill_id_str.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 2, chunk.parent_path.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 3, chunk.heading.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 4, chunk.content.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(stmt, 5, (sqlite3_int64)tokens);
-
-        if (vec.size() == 384) {
-            int blob_bytes = (int)(vec.size() * sizeof(float));
-            sqlite3_bind_blob(stmt, 6, vec.data(), blob_bytes, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 2, c.parent_path.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 3, c.heading.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 4, c.content.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(stmt, 5, (sqlite3_int64)c.tokens);
+        // Bind NULL when no embedder, empty content, or wrong dim.
+        if (c.vec.size() == 384) {
+            sqlite3_bind_blob(stmt, 6, c.vec.data(), (int)(c.vec.size() * sizeof(float)),
+                              SQLITE_TRANSIENT);
         } else {
             sqlite3_bind_null(stmt, 6);
         }
-
         sqlite3_step(stmt);
         sqlite3_finalize(stmt);
     }
 }
+
+static void upsertChunks(Db& db, const std::string& skill_id_str,
+                         const std::string& node_key, const std::string& content,
+                         icmg::embed::Embedder* embedder) {
+    writeChunks(db, skill_id_str, prepareChunks(node_key, content, embedder));
+}
+
+// Short write transaction (kBeginWrite, #301); rolls back unless committed.
+struct SkillWriteTxn {
+    Db& db;
+    bool open = true;
+    explicit SkillWriteTxn(Db& d) : db(d) { db.run(core::kBeginWrite); }
+    void commit() { db.run("COMMIT"); open = false; }
+    ~SkillWriteTxn() { if (open) { try { db.run("ROLLBACK"); } catch (...) {} } }
+};
 
 // ---- doIndex ----------------------------------------------------------------
 
@@ -289,13 +314,24 @@ static int doIndex(ContextNodeStore& store, Db& db,
     }
 
     auto files = collectSkillFiles(extra_dir);
-    int indexed = 0;
 
-    for (auto& fpath : files) {
-        auto meta = parseSkillFile(fpath);
-        if (meta.name.empty()) continue;
+    // Parse every file once; several files can share one skill name, and the
+    // index always kept the last one -- process only that one.
+    std::vector<SkillMeta> metas(files.size());
+    std::vector<std::string> keys(files.size());
+    for (size_t i = 0; i < files.size(); ++i) {
+        metas[i] = parseSkillFile(files[i]);
+        if (!metas[i].name.empty()) keys[i] = "skill-" + slugify(metas[i].name);
+    }
 
-        std::string node_key = "skill-" + slugify(meta.name);
+    std::unique_ptr<icmg::embed::Embedder> embedder;  // lazy: only if needed
+    bool embedder_tried = false;
+    int indexed = 0, unchanged = 0, rejected = 0;
+
+    for (size_t i : lastIndexPerKey(keys)) {
+        const auto& fpath = files[i];
+        const auto& meta = metas[i];
+        const std::string& node_key = keys[i];
 
         // Store the FULL skill body (not a 500-char summary) so reading a
         // skill via `icmg context skill-<name>` shows everything.
@@ -312,18 +348,52 @@ static int doIndex(ContextNodeStore& store, Db& db,
         node.tags        = meta.trigger_keywords;
         node.active      = true;
 
-        int64_t row_id = store.upsert(node);
-
-        // Populate skill_chunks for this skill.
-        if (!full_content.empty()) {
-            upsertChunks(db, std::to_string(row_id), node_key, full_content);
+        SkillIndexState old;
+        if (auto prev = store.get(node_key)) {
+            old.exists  = prev->active;  // re-activate a disabled skill
+            old.content = prev->content;
+            old.source  = prev->source_file;
+            db.query("SELECT 1 FROM skill_chunks WHERE skill_id=? LIMIT 1",
+                     {std::to_string(prev->id)},
+                     [&](const Row&) { old.hasChunks = true; });
+        }
+        // Compare against what the store would KEEP: the secret filter
+        // (#292) masks content on upsert, so raw text never matched and a
+        // skill holding e.g. "password=" was rewritten on every run.
+        ContextNode guarded = node;
+        try {
+            guardFields({&guarded.title, &guarded.content, &guarded.tags},
+                        activeSecretMode(), "skill index", /*quiet=*/true);
+        } catch (const SecretRejectedError&) {
+            ++rejected;  // reject mode: skip this skill, keep indexing others
+            continue;
+        }
+        ++indexed;
+        if (!skillNeedsReindex(old, guarded.content, fpath,
+                               /*wantsChunks=*/!full_content.empty(), force)) {
+            ++unchanged;
+            continue;
         }
 
-        ++indexed;
+        // Embed first (slow, no lock), then one short write transaction per
+        // skill: other icmg processes never wait on a model run (#301).
+        std::vector<PreparedChunk> chunks;
+        if (!full_content.empty()) {
+            if (!embedder_tried) { embedder = icmg::embed::makeEmbedder(); embedder_tried = true; }
+            chunks = prepareChunks(node_key, full_content, embedder.get());
+        }
+        SkillWriteTxn txn(db);
+        int64_t row_id = store.upsert(node);
+        if (!full_content.empty()) writeChunks(db, std::to_string(row_id), chunks);
+        txn.commit();
     }
 
     std::cout << "skill index: " << indexed << " skills indexed from "
-              << files.size() << " file(s)\n";
+              << files.size() << " file(s) (" << (indexed - unchanged)
+              << " updated, " << unchanged << " unchanged)\n";
+    if (rejected > 0)
+        std::cout << "skill index: " << rejected << " skill(s) skipped: they look like they hold"
+                     " a secret and " << kSecretModeEnv << "=reject\n";
     return 0;
 }
 
@@ -492,7 +562,8 @@ static int doChunk(ContextNodeStore& store, Db& db,
         // Fall back to the stored content column if file not readable.
         if (raw.empty()) raw = skill_content;
 
-        upsertChunks(db, skill_id_str, skill_key, raw);
+        auto embedder = icmg::embed::makeEmbedder();
+        upsertChunks(db, skill_id_str, skill_key, raw, embedder.get());
 
         int n = 0;
         db.query(

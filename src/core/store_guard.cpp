@@ -283,7 +283,7 @@ std::vector<SecretMatch> scanForStore(const std::string& text) {
 }
 
 std::vector<std::string> guardFields(const std::vector<std::string*>& fields,
-                                     SecretMode mode, const char* what) {
+                                     SecretMode mode, const char* what, bool quiet) {
     std::vector<std::string> types;
     if (mode == SecretMode::Off) return types;
     std::vector<std::vector<SecretMatch>> perField;
@@ -308,9 +308,10 @@ std::vector<std::string> guardFields(const std::vector<std::string*>& fields,
         // context, so scrub the secret's own tokens from every field.
         const auto toks = secretTokens(perField);
         for (auto* f : fields) if (f) scrubTokens(*f, toks);
-        std::cerr << "[icmg " << what << "] masked possible secret(s) before storing: " << list
-                  << " (set " << kSecretModeEnv << "=reject|warn|off to change)\n";
-    } else {
+        if (!quiet)
+            std::cerr << "[icmg " << what << "] masked possible secret(s) before storing: " << list
+                      << " (set " << kSecretModeEnv << "=reject|warn|off to change)\n";
+    } else if (!quiet) {
         std::cerr << "[icmg " << what << "] warning: text may hold secret(s): " << list
                   << " (stored as-is; " << kSecretModeEnv << "=warn)\n";
     }

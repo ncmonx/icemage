@@ -52,8 +52,11 @@ std::vector<SecretMatch> scanForStore(const std::string& text);
 // Returns the distinct match types
 // found (empty = clean). Throws SecretRejectedError in Reject mode when
 // anything matched. `what` names the write in notices ("store", "knowledge").
+// quiet: no stderr notice (callers that only COMPARE the guarded text, e.g.
+// `skill index` skip-unchanged, and let the real store print it).
 std::vector<std::string> guardFields(const std::vector<std::string*>& fields,
-                                     SecretMode mode, const char* what);
+                                     SecretMode mode, const char* what,
+                                     bool quiet = false);
 
 // Same, with activeSecretMode().
 std::vector<std::string> guardFields(const std::vector<std::string*>& fields, const char* what);
