@@ -86,6 +86,7 @@ The AI keeps its full intelligence. Your wallet keeps more of its money.
 
 ## ✨ What's new
 
+- **v2.34.0** — **Security refresh + MCP 2026-07-28.** SQLite 3.55.0, llama.cpp b13097 (CVE-2026-27940), onnxruntime 1.32.0, tree-sitter 0.27.2, nlohmann/json 3.12.0. The MCP server speaks the stateless 2026-07-28 protocol and serves your `.claude/skills` over MCP (`skills/list`, `skills/get`, `skill://`, sha256 manifests). When `icmg run` shortens output it now leaves a `bm-…` pointer: `icmg load <id>` gets the raw lines back (`--lines`, `--grep`).
 - **v2.33.3** — **Fix.** `icmg skill index` re-runs skip unchanged skills (11 s instead of 10+ min); chunks are stored under the right skill.
 - **v2.33.2** — **Fixes.** Invalid UTF-8 no longer crashes JSON output (#300); concurrent writes use `BEGIN IMMEDIATE`, no more mid-transaction "database is locked" (#301); git worktrees inside a project share the main `.icmg` brain instead of locking their own (#299).
 - **v2.33.1** — **Graph follow-up.** `.git/`, `.icmg/`, `.svn/`, `.hg/` are metadata, not vendored code: no word-presence `uses` edges from or to them (`.git/logs/HEAD` no longer "uses" `third_party` headers). Run `icmg graph scan . --force` once. Windows exe FileVersion is correct again.

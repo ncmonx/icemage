@@ -292,9 +292,15 @@ cmd=$(printf '%s' "$INPUT" | icmg hookio get tool_input.command 2>/dev/null)
 # command line so the Stop-hook ritual gate clears (known-issue #33370).
 _sid=$(printf '%s' "$INPUT" | icmg hookio get session_id 2>/dev/null)
 icmg ritual saw-line "$cmd" ${_sid:+--session "$_sid"} >/dev/null 2>&1 || true
-# discipline + recall-gate operate on the first real sub (strip VAR= prefixes).
+# discipline + recall-gate operate on the first real sub: strip VAR= prefixes
+# and leading `cd <dir> &&` / `cd <dir>;` (agents often chdir first).
 _c="$cmd"
-while [[ "$_c" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]] ]]; do _c="${_c#* }"; done
+_cdre='^cd[[:space:]][^&;]*(&&|;)[[:space:]]*'
+while :; do
+    if [[ "$_c" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]] ]]; then _c="${_c#* }"
+    elif [[ "$_c" =~ $_cdre ]]; then _c="${_c:${#BASH_REMATCH[0]}}"
+    else break; fi
+done
 if [[ "$_c" == icmg\ * ]]; then
     read -r _ _rsub _rarg _ <<< "$_c"
     icmg discipline log "$_rsub" >/dev/null 2>&1 || true
@@ -2320,7 +2326,9 @@ private:
                      {"command",
                         "INPUT=$(cat); "
                         "FILE=$(printf '%s' \"$INPUT\" | icmg hookio get tool_input.file_path 2>/dev/null); "
-                        "printf '%s' \"$FILE\" | grep -qE '\\\\.(cpp|hpp|h)$' || exit 0; "
+                        // [.] not \\. : Claude Code runs hooks with Git Bash
+                        // backslash rules, where '\\.' never matched a .cpp.
+                        "printf '%s' \"$FILE\" | grep -qE '[.](cpp|hpp|h)$' || exit 0; "
                         "[ -f \"$FILE\" ] && exit 0; "
                         "BASE=$(basename \"${FILE%.*}\"); "
                         "HINT=$(icmg suggest \"$BASE\" 2>/dev/null | head -6); "

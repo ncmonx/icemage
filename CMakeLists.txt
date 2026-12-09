@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.28)
 # Modules-capable on Win. MSYS2 mingw64 (libstdc++) NOT yet.
 # Set UNCONDITIONAL before project() -- harmless when ICMG_USE_MODULES=OFF.
 set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "451f2fe2-a8a2-47c3-bc32-94786d8fc91b")
-project(icmg VERSION 2.33.3 LANGUAGES CXX C)
+project(icmg VERSION 2.34.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 23)  # v1.40.0 M1+: bumped 20 -> 23 per phased plan  # v1.40.0 M1: bumped from 17 -- enables std::format/expected/concepts/ranges
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -108,7 +108,7 @@ if(NOT EXISTS ${SQLITE_DIR}/sqlite3.c)
 endif()
 
 # nlohmann/json single-header (gitignored -- auto-fetch if missing)
-set(NLOHMANN_JSON_VERSION "3.11.3")
+set(NLOHMANN_JSON_VERSION "3.12.0")
 set(NLOHMANN_JSON_URL "https://github.com/nlohmann/json/releases/download/v${NLOHMANN_JSON_VERSION}/json.hpp")
 set(NLOHMANN_DIR ${CMAKE_SOURCE_DIR}/third_party/nlohmann)
 if(NOT EXISTS ${NLOHMANN_DIR}/json.hpp)
@@ -249,7 +249,7 @@ option(ICMG_USE_TREESITTER  "Build tree-sitter AST symbol extractor (Phase 33+)"
 if(ICMG_USE_ONNX)
     set(ORT_INCLUDE ${CMAKE_SOURCE_DIR}/third_party/onnxruntime/include)
     set(ORT_LIB_DIR ${CMAKE_SOURCE_DIR}/third_party/onnxruntime/lib)
-    set(ORT_VERSION "1.25.1")
+    set(ORT_VERSION "1.32.0")
 
     # v0.58.0 (Phase 84 T2): per-OS archive + library naming.
     if(WIN32)
@@ -353,8 +353,8 @@ if(ICMG_USE_TREESITTER)
     # grammars (silent empty parse trees). Building from source pinned to v0.24.5
     # guarantees grammar-runtime ABI match (parser.h v14).
     # Vendored grammars (parser.c LANGUAGE_VERSION 15) require runtime = v0.25.
-    # v0.26.x is current stable line; matches MSYS2 mingw-w64-x86_64-tree-sitter.
-    set(TS_RUNTIME_VERSION "0.26.0")
+    # v0.27.x is current stable line (bumped from 0.26.0 in v2.34.0).
+    set(TS_RUNTIME_VERSION "0.27.2")
     set(TS_RUNTIME_URL
         "https://github.com/tree-sitter/tree-sitter/archive/refs/tags/v${TS_RUNTIME_VERSION}.tar.gz")
     set(TS_RUNTIME_DIR ${CMAKE_SOURCE_DIR}/third_party/tree-sitter-lib)
@@ -691,6 +691,7 @@ add_icmg_test(test_rate_limiter  tests/core/test_rate_limiter.cpp)          # v1
 add_icmg_test(test_scan_tree     tests/core/test_scan_tree.cpp)              # v1.68 S3
 add_icmg_test(test_json_safe     tests/core/test_json_safe.cpp)              # v1.68.1
 add_icmg_test(test_json_dump_guard tests/core/test_json_dump_guard.cpp)        # #300 raw dump guard
+add_icmg_test(test_hook_regex_guard tests/cli/test_hook_regex_guard.cpp)      # Git Bash backslash + recall-gate cd
 add_icmg_test(test_db_write_lock tests/core/test_db_write_lock.cpp)            # #301 BEGIN IMMEDIATE
 add_icmg_test(test_worktree_root tests/core/test_worktree_root.cpp)            # #299 worktree shares main DB
 add_icmg_test(test_run_args      tests/cli/test_run_args.cpp)                # v1.70 #178
@@ -780,6 +781,10 @@ add_icmg_test(test_sp           tests/sp/test_sp.cpp)
 add_icmg_test(test_import       tests/import/test_import.cpp)
 add_icmg_test(test_viz          tests/viz/test_viz.cpp)
 add_icmg_test(test_mcp          tests/mcp/test_mcp.cpp)
+add_icmg_test(test_mcp_protocol tests/mcp/test_mcp_protocol.cpp)  # MCP 2026-07-28 stateless + negotiation
+add_icmg_test(test_mcp_skills tests/mcp/test_mcp_skills.cpp)  # SEP-2640 skills over MCP
+add_icmg_test(test_sha256 tests/core/test_sha256.cpp)  # in-process SHA-256 (skill manifests)
+add_icmg_test(test_bookmark_store tests/core/test_bookmark_store.cpp)  # context bookmarks + icmg load
 add_icmg_test(test_code_search tests/mcp/test_code_search.cpp)  # v2.0.0 externals (code-search MCP)
 add_icmg_test(test_mcp_toolset tests/mcp/test_mcp_toolset.cpp)  # v2.0.0 externals (dynamic toolsets)
 add_icmg_test(test_graph_edges  tests/graph/test_graph_edges.cpp)
@@ -1115,7 +1120,13 @@ if(ICMG_MONO_TEST)
 endif()
 
 # ---------------------------------------------------------------------------
-# v1.31.0 A1: llama.cpp vendored under third_party/llama.cpp/ (tag b9297).
+# v1.31.0 A1: llama.cpp vendored under third_party/llama.cpp/ (tag b13097,
+# bumped from b9297 in v2.34.0 -- CVE-2026-27940 GGUF parser fix >= b8146).
+# Local patches: vulkan-shaders-gen.cpp dep-path space escaping;
+# src/llama-memory-hybrid-idx.cpp kpool_layout moved above the ctor (MSVC C2027).
+# Pruned: only CMakeLists/LICENSE/cmake/common/ggml/include/src + vendor/
+# header libs that b13097 adds unconditionally (hash/miniaudio/nlohmann/
+# sheredom/stb; cpp-httplib skipped -- only used when LLAMA_BUILD_COMMON).
 # Opt-in via -DICMG_USE_LLAMA=ON. Default OFF -- preserves baseline icmg.exe
 # size (~25MB) and zero impact when feature off.
 #
@@ -1180,6 +1191,14 @@ if(ICMG_USE_LLAMA)
     set(GGML_OPENCL           OFF CACHE BOOL "" FORCE)
     set(GGML_BLAS             OFF CACHE BOOL "" FORCE)
     set(GGML_RPC              OFF CACHE BOOL "" FORCE)
+    # b13097 links SPIRV-Headers::SPIRV-Headers; when that package is found
+    # under MSYS2 its include dir is the whole C:/msys64/mingw64/include, whose
+    # MinGW CRT headers clash with MSVC's (uintptr_t redefinition). Point the
+    # upstream override knob at the clean Vulkan headers dir when it has SPIRV.
+    if(ICMG_LLAMA_VULKAN AND Vulkan_INCLUDE_DIR
+       AND EXISTS "${Vulkan_INCLUDE_DIR}/spirv/unified1/spirv.hpp")
+        set(GGML_VULKAN_SPIRV_INCLUDE_DIR "${Vulkan_INCLUDE_DIR}" CACHE PATH "" FORCE)
+    endif()
     add_subdirectory(third_party/llama.cpp EXCLUDE_FROM_ALL)
     # v1.42.0 MSVC compat: u8"" ? char8_t under C++20+. /Zc:char8_t- restores legacy.
     if(MSVC AND TARGET llama)

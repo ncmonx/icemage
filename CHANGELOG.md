@@ -4,6 +4,28 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.0
+
+**Dependency security refresh, MCP 2026-07-28, Skills over MCP, context bookmarks.**
+
+- Dependencies: SQLite 3.47.2 -> 3.55.0, llama.cpp/ggml b9297 -> b13097
+  (CVE-2026-27940 GGUF parser), onnxruntime 1.25.1 -> 1.32.0, tree-sitter
+  0.26.0 -> 0.27.2, nlohmann/json 3.11.3 -> 3.12.0.
+- MCP server speaks the 2026-07-28 stateless protocol: version in
+  `params._meta`, `server/discover`, `resultType`, cacheable list results
+  (`ttlMs`/`cacheScope`), unknown version -> `-32022`. Legacy `initialize`
+  clients keep working.
+- Skills over MCP (`io.modelcontextprotocol/skills`): `skills/list`,
+  `skills/get` and `skill://<name>/<file>` reads from `.claude/skills` (project,
+  then home). Every file carries size + sha256; only manifest-listed files can
+  be read, so path traversal is refused.
+- Context bookmarks: when `icmg run` shortens output it keeps the raw stream
+  and prints one pointer line `[bm-xxxxxxxxxxxx: N of M raw lines hidden ...]`.
+  `icmg load <id> [--lines A-B] [--grep TEXT]` brings it back; `icmg load
+  --list` shows what is kept (newest 200). Opt-out: `ICMG_NO_BOOKMARK=1`.
+- `icmg init` hooks: the anti-duplicate regex works under Git Bash, and the
+  recall gate recognises commands that start with `cd <dir> &&`.
+
 ## v2.33.3
 
 **`icmg skill index` fix.**

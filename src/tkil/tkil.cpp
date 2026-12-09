@@ -12,6 +12,7 @@
 #include "../wasm/wasm_registry.hpp"
 #include "../core/registry.hpp"
 #include "../core/config.hpp"     // #299 projectIcmgDir
+#include "../core/bookmark_store.hpp"  // context bookmarks (icmg load)
 #include "../core/turn_cache.hpp"
 #include "../core/posix_compat.hpp"  // v1.41.x MSVC popen/pclose shim
 #include <cctype>
@@ -282,6 +283,19 @@ int Tkil::runFiltered(const std::string& command, bool raw, bool json,
         bool use_delta = !raw && !json && !no_delta && !delta_env_off;
         bool use_tier  = !raw && !json && !no_tier && !tier_env_off;
 
+        // Context bookmark (arXiv 2612.12493): whenever what we print is
+        // lossy, keep the raw stream content-addressed and print one pointer
+        // line so `icmg load <id>` can recover it. Opt-out: ICMG_NO_BOOKMARK.
+        auto emitBookmark = [&](std::size_t shown_lines) {
+            if (raw || json || std::getenv(core::kBookmarkOptOutEnv)) return;
+            std::size_t total = core::countLines(combined);
+            if (total <= shown_lines) return;
+            try {
+                std::string id = core::saveBookmark(core::defaultBookmarkDir(), combined);
+                if (!id.empty()) std::cout << core::bookmarkPointer(id, shown_lines, total);
+            } catch (...) { /* best-effort: never break the run */ }
+        };
+
         if (last_full) {
             // --last-full: print previous snapshot instead of current output
             auto snap = loadLastOutput(command);
@@ -332,7 +346,9 @@ int Tkil::runFiltered(const std::string& command, bool raw, bool json,
         // D1 nano mode (opt-in): collapse diagnostics to file:kind:code:line.
         // Sits ABOVE tier/delta; full output still recorded for --last-full.
         if (nano) {
-            std::cout << icmg::tkil::nanoCompress(fr.output);
+            std::string nano_out = icmg::tkil::nanoCompress(fr.output);
+            std::cout << nano_out;
+            emitBookmark(core::countLines(nano_out));
             recordCommand(command, fr.original_lines, fr.filtered_lines, fr.output);
             return result.exit_code;
         }
@@ -340,7 +356,9 @@ int Tkil::runFiltered(const std::string& command, bool raw, bool json,
         // D4 gist mode (opt-in): one-line semantic TL;DR of the output.
         // Also above tier/delta; full output still recorded for --last-full.
         if (gist) {
-            std::cout << icmg::tkil::renderGist(command, result.exit_code, fr.output);
+            std::string gist_out = icmg::tkil::renderGist(command, result.exit_code, fr.output);
+            std::cout << gist_out;
+            emitBookmark(core::countLines(gist_out));
             recordCommand(command, fr.original_lines, fr.filtered_lines, fr.output);
             return result.exit_code;
         }
@@ -363,9 +381,11 @@ int Tkil::runFiltered(const std::string& command, bool raw, bool json,
 
         auto emitFull = [&]() {
             std::cout << fr.output;
-            if (!raw && fr.was_truncated)
+            if (!raw && fr.was_truncated) {
                 std::cout << "[" << fr.filtered_lines << "/"
                           << fr.original_lines << " lines shown]\n";
+                emitBookmark(static_cast<std::size_t>(fr.filtered_lines));
+            }
         };
 
         if (tier == icmg::tkil::OutputTier::Error) {
@@ -378,6 +398,7 @@ int Tkil::runFiltered(const std::string& command, bool raw, bool json,
             auto ws = icmg::tkil::renderWarningSummary(fr.output, /*head_lines=*/3);
             std::cout << "[tier:warn " << ws.shown_lines << "/" << ws.total_lines
                       << " lines]\n" << ws.text;
+            emitBookmark(static_cast<std::size_t>(ws.shown_lines));
             recordCommand(command, fr.original_lines, fr.filtered_lines, fr.output);
         } else {
             // SUCCESS tier → delta sub-render.
@@ -393,6 +414,7 @@ int Tkil::runFiltered(const std::string& command, bool raw, bool json,
                 } else if (delta.hash_only) {
                     std::cout << "[tier:ok] output too large for delta. "
                                  "Use --no-delta for full output.\n";
+                    emitBookmark(0);
                 } else if (delta.identical) {
                     std::cout << ".\n";  // no change → 1-token marker
                 } else {
@@ -404,6 +426,7 @@ int Tkil::runFiltered(const std::string& command, bool raw, bool json,
                     std::cout << " changed)\n" << delta.text;
                     if (!delta.text.empty() && delta.text.back() != '\n') std::cout << '\n';
                     std::cout << "[icmg run --no-delta] for full output\n";
+                    emitBookmark(core::countLines(delta.text));
                 }
             } else {
                 emitFull();

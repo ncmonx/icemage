@@ -1,6 +1,8 @@
 #include "server.hpp"
 #include "../core/memory_visibility.hpp"  // #288
 #include "mcp_toolset.hpp"  // v2.0.0 Dynamic Toolsets
+#include "protocol.hpp"     // MCP 2026-07-28 stateless + version list
+#include "skills_ext.hpp"   // SEP-2640 skill:// scheme
 #include <cstdlib>
 #include "../core/version.hpp"
 #include "base_mcp_tool.hpp"
@@ -10,7 +12,7 @@
 
 namespace icmg::mcp {
 
-McpServer::McpServer(core::Db& db) : db_(db) {
+McpServer::McpServer(core::Db& db) : db_(db), out_(&std::cout) {
     ensureAuditTable();
 }
 
@@ -68,8 +70,27 @@ void McpServer::handleRequest(const json& req) {
 
     std::string method = req["method"].get<std::string>();
 
+    // MCP 2026-07-28: a request that carries its protocol version in _meta
+    // is stateless (no initialize). Reject versions we do not speak.
+    statelessVersion_.clear();
+    currentMethod_ = method;
+    if (auto v = protocol::requestVersion(req)) {
+        if (!protocol::isSupported(*v)) {
+            if (method.rfind("notifications/", 0) == 0) return;  // never answered
+            sendError(id, protocol::kErrUnsupportedProtocolVersion,
+                      "Unsupported protocol version: " + *v,
+                      protocol::unsupportedVersionData(*v));
+            return;
+        }
+        statelessVersion_ = *v;
+    }
+
     if (method == "initialize") {
         handleInitialize(req);
+    } else if (method == "server/discover") {
+        handleDiscover(req);
+    } else if (method == "ping") {
+        sendResponse(id, json::object());   // legacy clients (removed in 2026-07-28)
     } else if (method == "tools/list") {
         handleListTools(req);
     } else if (method == "tools/call") {
@@ -78,8 +99,10 @@ void McpServer::handleRequest(const json& req) {
         handleListResources(req);
     } else if (method == "resources/read") {
         handleReadResource(req);
-    } else if (method == "notifications/initialized") {
-        // No response needed
+    } else if (method == "skills/list" || method == "skills/get") {
+        handleSkills(req, method);
+    } else if (method.rfind("notifications/", 0) == 0) {
+        // Notifications never get a response.
     } else {
         sendError(id, -32601, "Method not found: " + method);
     }
@@ -94,16 +117,17 @@ void McpServer::handleInitialize(const json& req) {
     json id = req.contains("id") ? req["id"] : nullptr;
 
     sendResponse(id, {
-        {"protocolVersion", "2024-11-05"},
-        {"serverInfo", {
-            {"name", "icmg"},
-            {"version", icmg::core::ICMG_VERSION}
-        }},
-        {"capabilities", {
-            {"tools",     {{"listChanged", false}}},
-            {"resources", {{"subscribe", false}, {"listChanged", false}}}
-        }}
+        {"protocolVersion", protocol::negotiateInitialize(req)},
+        {"serverInfo",      protocol::serverInfo(icmg::core::ICMG_VERSION)},
+        {"capabilities",    protocol::capabilities()}
     });
+}
+
+// MCP 2026-07-28: servers MUST answer server/discover (also used by clients
+// as a probe on stdio before picking a version).
+void McpServer::handleDiscover(const json& req) {
+    json id = req.contains("id") ? req["id"] : nullptr;
+    sendResponse(id, protocol::discoverResult(icmg::core::ICMG_VERSION));
 }
 
 json McpServer::buildToolsListResponse(bool lazy) const {
@@ -266,22 +290,29 @@ void McpServer::handleCallTool(const json& req) {
 // ---------------------------------------------------------------------------
 
 void McpServer::sendResponse(const json& id, const json& result) {
+    json body = result;
+    if (!statelessVersion_.empty())
+        protocol::stampStateless(body, icmg::core::ICMG_VERSION,
+                                 protocol::isCacheableMethod(currentMethod_));
     json res = {
         {"jsonrpc", "2.0"},
         {"id",      id},
-        {"result",  result}
+        {"result",  body}
     };
     // v1.3.1: replace invalid UTF-8 (type_error.316) — fail-soft over throw.
-    std::cout << res.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
+    *out_ << res.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
 }
 
-void McpServer::sendError(const json& id, int code, const std::string& msg) {
+void McpServer::sendError(const json& id, int code, const std::string& msg,
+                          const json& data) {
+    json err = {{"code", code}, {"message", msg}};
+    if (!data.is_null()) err["data"] = data;
     json res = {
         {"jsonrpc", "2.0"},
         {"id",      id},
-        {"error",   {{"code", code}, {"message", msg}}}
+        {"error",   err}
     };
-    std::cout << res.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
+    *out_ << res.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
 }
 
 // ---------------------------------------------------------------------------
@@ -421,7 +452,15 @@ void McpServer::handleReadResource(const json& req) {
         sendError(id, -32602, "Missing params.uri");
         return;
     }
+    if (!req["params"]["uri"].is_string()) {
+        sendError(id, -32602, "params.uri must be a string");
+        return;
+    }
     std::string uri = req["params"]["uri"].get<std::string>();
+    if (uri.rfind(skills::kUriScheme, 0) == 0) {
+        handleSkills(req, "resources/read");
+        return;
+    }
     try {
         json content = readResourceUri(uri);
         sendResponse(id, {
