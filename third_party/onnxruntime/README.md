@@ -1,6 +1,6 @@
 # ONNX Runtime — vendored C API headers
 
-Headers from [ONNX Runtime v1.25.1](https://github.com/microsoft/onnxruntime/releases/tag/v1.25.1)
+Headers from [ONNX Runtime v1.32.0](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0)
 official Windows x64 release.
 
 ## Why vendor only the header?
@@ -12,9 +12,9 @@ official Windows x64 release.
 ## Manual install (if auto-download fails)
 
 ```bash
-curl -L -o ort.zip https://github.com/microsoft/onnxruntime/releases/download/v1.25.1/onnxruntime-win-x64-1.25.1.zip
-unzip -j ort.zip onnxruntime-win-x64-1.25.1/lib/onnxruntime.dll \
-                 onnxruntime-win-x64-1.25.1/lib/onnxruntime_providers_shared.dll \
+curl -L -o ort.zip https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip
+unzip -j ort.zip onnxruntime-win-x64-1.32.0/lib/onnxruntime.dll \
+                 onnxruntime-win-x64-1.32.0/lib/onnxruntime_providers_shared.dll \
                  -d third_party/onnxruntime/lib/
 ```
 

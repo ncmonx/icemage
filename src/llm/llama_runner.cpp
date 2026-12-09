@@ -173,8 +173,10 @@ bool LlamaRunner::load(const std::string& gguf_path,
         }
     }
     mp.n_gpu_layers = gpu_layers;
-    mp.use_mmap     = p.use_mmap;
-    mp.use_mlock    = p.use_mlock;
+    // b13097 replaced the use_mmap/use_mlock bools with one load_mode enum.
+    mp.load_mode = p.use_mmap
+        ? (p.use_mlock ? LLAMA_LOAD_MODE_MMAP_MLOCK : LLAMA_LOAD_MODE_MMAP)
+        : (p.use_mlock ? LLAMA_LOAD_MODE_MLOCK      : LLAMA_LOAD_MODE_NONE);
 
     impl_->model = llama_model_load_from_file(gguf_path.c_str(), mp);
     if (!impl_->model) {
@@ -269,6 +271,7 @@ InferResult LlamaRunner::infer(const std::string& prompt,
         // before the distribution is sampled. Fixes Dolphin 8B looping on Indonesian.
         if (ip.repeat_penalty > 1.0f || ip.frequency_penalty > 0.0f || ip.presence_penalty > 0.0f) {
             llama_sampler_chain_add(smpl, llama_sampler_init_penalties(
+                llama_vocab_n_tokens(impl_->vocab),  // b13097: n_vocab first
                 ip.repeat_last_n,
                 ip.repeat_penalty,
                 ip.frequency_penalty,
