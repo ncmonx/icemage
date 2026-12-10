@@ -14,9 +14,13 @@
 #   pwsh -File scripts/release-win.ps1 -NoBuild        # package + upload an already-built EXE
 #   pwsh -File scripts/release-win.ps1 -NoUpload       # build + package only (no gh upload)
 #   pwsh -File scripts/release-win.ps1 -Repo ncmonx/icemage
+#   pwsh -File scripts/release-win.ps1 -RequireSign    # abort if no signing cert
+# Signing: scripts/sign-win.ps1 (cert via ICMG_SIGN_THUMBPRINT or ICMG_SIGN_PFX);
+# without a cert the release still ships, UNSIGNED, with a warning.
 param(
     [switch]$NoBuild,
     [switch]$NoUpload,
+    [switch]$RequireSign,
     [string]$Repo = 'ncmonx/icemage'
 )
 $ErrorActionPreference = 'Stop'
@@ -72,10 +76,30 @@ foreach ($d in 'wasmtime.dll','libzstd.dll') {
     if ($src) { Copy-Item $src $pkg -Force } else { Write-Host "WARN: $d not found (WASM runtime will be unavailable in this bundle)" -ForegroundColor Yellow }
 }
 
-# verify version from the PACKAGED exe (DLLs colocated)
+# --- dependency gate: every DLL the package needs must be IN the package ----------
+# (libcrypto-3-x64.dll for SQLCipher, VC runtime, ...). Missing ones are pulled only
+# from trusted dirs (build output, vcpkg, VC\Redist); anything still missing fails
+# the release. v2.33.x-v2.34.1 shipped without libcrypto + VC runtime.
+$vcpkgBin = Join-Path $(if ($env:ICMG_VCPKG_ROOT) { $env:ICMG_VCPKG_ROOT } else { 'C:\vcpkg\installed\x64-windows' }) 'bin'
+& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'check-win-deps.ps1') -Dir $pkg `
+    -Resolve (@($exeDir, $bd, $vcpkgBin) -join ',') -WithVcRedist
+if ($LASTEXITCODE -ne 0) { throw "dependency gate failed (check-win-deps.ps1 exit $LASTEXITCODE) - see MISSING lines above" }
+
+# --- Authenticode sign (before the version check + zip, so both see the signed bytes)
+$toSign = @(Get-ChildItem $pkg -Include *.exe, *.dll -Recurse | ForEach-Object FullName)
+$signArgs = @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'sign-win.ps1'), '-Files', ($toSign -join ','))
+if ($RequireSign) { $signArgs += '-Require' }
+& pwsh @signArgs
+if ($LASTEXITCODE -ne 0) { throw "signing failed (sign-win.ps1 exit $LASTEXITCODE)" }
+
+# verify version from the PACKAGED exe (DLLs colocated) with a CLEAN PATH, so a DLL
+# that only exists on this box (~/bin, msys64, PHP, ...) cannot hide a missing one.
+$savedPath = $env:PATH
+$env:PATH = "$env:WINDIR\System32;$env:WINDIR"
 Push-Location $pkg
-$reported = (& '.\icmg.exe' --version 2>&1 | Select-Object -First 1)
-Pop-Location
+try { $reported = (& '.\icmg.exe' --version 2>&1 | Select-Object -First 1); $verExit = $LASTEXITCODE }
+finally { Pop-Location; $env:PATH = $savedPath }
+if ($verExit -eq -1073741515) { throw "packaged icmg.exe cannot start: STATUS_DLL_NOT_FOUND (0xC0000135) with a clean PATH" }
 Write-Host "packaged exe reports: $reported" -ForegroundColor Cyan
 if ($reported -notmatch [regex]::Escape($Version)) {
     throw "STALE BINARY: exe reports '$reported' but expected $Version. Rebuild with -Reconfigure (version.hpp TU must recompile)."

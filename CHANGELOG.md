@@ -4,6 +4,20 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.2
+
+**Fix: the Windows zip was missing DLLs.**
+
+- `icmg-*-win-x64.zip` from v2.33.x to v2.34.1 shipped without
+  `libcrypto-3-x64.dll` (SQLCipher's OpenSSL) and without the VC runtime
+  (`msvcp140*.dll`, `vcruntime140*.dll`, `vcomp140.dll`). On a machine that
+  did not already have them on PATH, `icmg.exe` failed to start with
+  `STATUS_DLL_NOT_FOUND` (0xC0000135). The zip now bundles them.
+- New release gate `scripts/check-win-deps.ps1`: reads every exe/dll
+  dependency with dumpbin and fails the release on any DLL that is neither
+  packaged nor part of Windows. `release-win.ps1` also runs the packaged exe
+  with a clean PATH before uploading.
+
 ## v2.34.1
 
 **Security: wasmtime 43.0.0 -> 48.0.11 (LTS), plus small fixes.**
