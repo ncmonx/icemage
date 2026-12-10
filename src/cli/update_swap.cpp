@@ -37,4 +37,10 @@ void touchNow(const fs::path& p) {
     fs::last_write_time(p, fs::file_time_type::clock::now(), ec);
 }
 
+bool isSameFile(const fs::path& a, const fs::path& b) {
+    std::error_code ec;
+    bool same = fs::equivalent(a, b, ec);
+    return !ec && same;
+}
+
 }  // namespace icmg::cli

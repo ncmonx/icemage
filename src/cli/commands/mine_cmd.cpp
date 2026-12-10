@@ -1,6 +1,6 @@
 // v1.63 F8: `icmg mine` — scan recent memory (decisions/fixes) and PROPOSE
 // candidate rules. Suggestions ONLY: never writes a rule, never auto-applies.
-// The user reviews and runs `icmg store --topic ...` / rule add manually.
+// The user reviews and runs `icmg store <topic> "..."` / rule add manually.
 //
 // Local LLM when available (proposes phrased rules); deterministic
 // frequency-heuristic fallback otherwise (most-common topic prefixes ->

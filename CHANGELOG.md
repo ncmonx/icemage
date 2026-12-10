@@ -4,6 +4,22 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.1
+
+**Security: wasmtime 43.0.0 -> 48.0.11 (LTS), plus small fixes.**
+
+- wasmtime runtime 43.0.0 -> 48.0.11 LTS (Dec 2026 advisories, 2 critical).
+  The bundled `wasmtime.dll` is now the official MSVC build and no longer
+  needs `libzstd.dll`. C-API headers re-vendored from the same release.
+- `icmg update --apply` no longer fails with "file in use" when the recorded
+  system path is the running exe's own folder; it reports the system binary
+  as already up to date.
+- `icmg ritual` and `icmg mine` hints use the canonical
+  `icmg store <topic> "..."` form.
+- `icmg run` bookmark pointer logic moved into
+  `core::bookmarkForLossyOutput` and covered by unit tests (opt-out, nothing
+  hidden, save + pointer).
+
 ## v2.34.0
 
 **Dependency security refresh, MCP 2026-07-28, Skills over MCP, context bookmarks.**

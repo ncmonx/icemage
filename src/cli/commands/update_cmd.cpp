@@ -966,8 +966,13 @@ private:
                     fs::path dest_bin = fs::path(sys_dir) / "icmg";
 #endif
                     std::error_code ec;
-                    fs::copy_file(self, dest_bin, fs::copy_options::overwrite_existing, ec);
-                    if (ec) {
+                    if (isSameFile(self, dest_bin)) {
+                        // system-path.txt is this exe's own dir: already upgraded
+                        // by the swap above; copying onto itself fails "in use".
+                        std::cout << "  System binary is this install (" << dest_bin.string()
+                                  << "), already up to date.\n";
+                    } else if (fs::copy_file(self, dest_bin, fs::copy_options::overwrite_existing, ec);
+                               ec) {
                         std::cerr << "  System binary refresh failed (" << sys_dir
                                   << "): " << ec.message() << "\n";
                     } else {

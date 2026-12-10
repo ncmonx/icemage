@@ -287,13 +287,11 @@ int Tkil::runFiltered(const std::string& command, bool raw, bool json,
         // lossy, keep the raw stream content-addressed and print one pointer
         // line so `icmg load <id>` can recover it. Opt-out: ICMG_NO_BOOKMARK.
         auto emitBookmark = [&](std::size_t shown_lines) {
-            if (raw || json || std::getenv(core::kBookmarkOptOutEnv)) return;
-            std::size_t total = core::countLines(combined);
-            if (total <= shown_lines) return;
+            if (raw || json) return;
             try {
-                std::string id = core::saveBookmark(core::defaultBookmarkDir(), combined);
-                if (!id.empty()) std::cout << core::bookmarkPointer(id, shown_lines, total);
-            } catch (...) { /* best-effort: never break the run */ }
+                std::cout << core::bookmarkForLossyOutput(core::defaultBookmarkDir(), combined,
+                                                          shown_lines);
+            } catch (...) { /* defaultBookmarkDir is best-effort too */ }
         };
 
         if (last_full) {
