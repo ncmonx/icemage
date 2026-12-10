@@ -254,7 +254,7 @@ public:
             if (v.owed) {
                 std::cout << "  missing: ";
                 for (RitualStep s : v.missing) std::cout << ritualStepName(s) << " ";
-                std::cout << "\n  run: icmg store --topic decisions-... \"...\" && icmg wflog save --goal \"...\"\n";
+                std::cout << "\n  run: icmg store decisions-<area> \"what+why\" && icmg wflog save --goal \"...\"\n";
             }
             return 0;
         }
@@ -276,7 +276,7 @@ public:
             std::cout <<
                 "{\"decision\":\"block\",\"reason\":\"[icmg ritual] you edited code this "
                 "session but the post-change sync is incomplete. Run the missing step(s): " << miss <<
-                ". (icmg store --topic decisions-<area> \\\"what+why\\\"; icmg wflog save --goal \\\"...\\\" "
+                ". (icmg store decisions-<area> \\\"what+why\\\"; icmg wflog save --goal \\\"...\\\" "
                 "--decisions \\\"...\\\"). Graph auto-scans at turn end. Set ICMG_NO_RITUAL_GATE=1 to disable.\"}";
             return 0;
         }

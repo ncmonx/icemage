@@ -50,4 +50,11 @@ std::string grepLines(std::string_view text, std::string_view needle);
 
 std::string bookmarkPointer(const std::string& id, std::size_t shownLines, std::size_t totalLines);
 
+// Wiring used by `icmg run` (tkil): when only `shownLines` of `raw` were
+// printed, save `raw` under `dir` and return the pointer line. Returns ""
+// when nothing was hidden, kBookmarkOptOutEnv is set, or the save failed.
+// Never throws.
+std::string bookmarkForLossyOutput(const std::filesystem::path& dir, std::string_view raw,
+                                   std::size_t shownLines);
+
 } // namespace icmg::core

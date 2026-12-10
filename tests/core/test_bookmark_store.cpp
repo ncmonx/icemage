@@ -69,6 +69,47 @@ TEST("bookmark: grepLines numbers matches, literal and case-insensitive") {
     ASSERT_EQ(core::grepLines(t, "zzz"), std::string());
 }
 
+namespace {
+void setOptOut(bool on) {
+#ifdef _WIN32
+    _putenv_s(core::kBookmarkOptOutEnv, on ? "1" : "");
+#else
+    if (on) setenv(core::kBookmarkOptOutEnv, "1", 1); else unsetenv(core::kBookmarkOptOutEnv);
+#endif
+}
+} // namespace
+
+// The tkil wiring (run output -> pointer line) goes through this helper.
+TEST("bookmark: lossy output saves the raw text and returns a recoverable pointer") {
+    setOptOut(false);
+    fs::path d = tmpDir("lossy");
+    std::string raw = bigText(300);
+    std::string p = core::bookmarkForLossyOutput(d, raw, 20);
+    std::string id = core::bookmarkId(raw);
+    ASSERT_EQ(p, core::bookmarkPointer(id, 20, 300));
+    auto got = core::loadBookmark(d, id);
+    ASSERT_TRUE(got.has_value());
+    ASSERT_EQ(*got, raw);
+}
+
+TEST("bookmark: nothing hidden -> no pointer and no file") {
+    setOptOut(false);
+    fs::path d = tmpDir("full");
+    std::string raw = bigText(300);
+    ASSERT_EQ(core::bookmarkForLossyOutput(d, raw, 300), std::string());
+    ASSERT_EQ(core::bookmarkForLossyOutput(d, raw, 999), std::string());
+    ASSERT_TRUE(core::listBookmarks(d).empty());
+}
+
+TEST("bookmark: ICMG_NO_BOOKMARK opts out of the pointer and the file") {
+    fs::path d = tmpDir("optout");
+    setOptOut(true);
+    std::string p = core::bookmarkForLossyOutput(d, bigText(300), 20);
+    setOptOut(false);
+    ASSERT_EQ(p, std::string());
+    ASSERT_TRUE(core::listBookmarks(d).empty());
+}
+
 TEST("bookmark: pointer line names id, hidden lines and the load command") {
     std::string p = core::bookmarkPointer("bm-0123456789ab", 120, 1500);
     ASSERT_TRUE(p.find("bm-0123456789ab") != std::string::npos);

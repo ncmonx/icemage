@@ -67,6 +67,26 @@ TEST("update_swap: touchNow resets mtime so doctor does not archive a fresh .bak
     ASSERT_TRUE(age < std::chrono::hours(1));
 }
 
+// v2.34.1: system-binary refresh copied the running exe onto itself when
+// system-path.txt pointed at the exe's own dir -> "file in use" error.
+TEST("update_swap: isSameFile detects the same file via a different spelling") {
+    auto d = freshDir("same");
+    auto self = d / "icmg.exe";
+    put(self, "x");
+    ASSERT_TRUE(icmg::cli::isSameFile(self, d / "." / "icmg.exe"));
+    ASSERT_TRUE(icmg::cli::isSameFile(self, self));
+}
+
+TEST("update_swap: isSameFile false for a different or missing file") {
+    auto d = freshDir("diff");
+    auto self = d / "icmg.exe";
+    fs::create_directories(d / "sys");
+    put(self, "x");
+    put(d / "sys" / "icmg.exe", "x");
+    ASSERT_TRUE(!icmg::cli::isSameFile(self, d / "sys" / "icmg.exe"));
+    ASSERT_TRUE(!icmg::cli::isSameFile(self, d / "nope" / "icmg.exe"));
+}
+
 #ifndef ICMG_MONO_TEST
 int main() { return icmg::test::run_all(); }
 #endif

@@ -20,4 +20,9 @@ RollbackResult rollbackSwap(const std::filesystem::path& self,
 // `doctor` (run by the post-upgrade self-test) archive it as a stale orphan.
 void touchNow(const std::filesystem::path& p);
 
+// True when both paths name the same existing file (any spelling). Used to
+// skip the system-binary refresh when system-path.txt is the exe's own dir --
+// copying a running exe onto itself fails with "file in use".
+bool isSameFile(const std::filesystem::path& a, const std::filesystem::path& b);
+
 }  // namespace icmg::cli

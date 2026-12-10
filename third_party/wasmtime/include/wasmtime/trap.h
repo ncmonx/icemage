@@ -131,6 +131,19 @@ enum wasmtime_trap_code_enum {
   WASMTIME_TRAP_CODE_UNSUPPORTED_CALLBACK_CODE = 43,
   /// Cannot resume a thread which is not suspended.
   WASMTIME_TRAP_CODE_CANNOT_RESUME_THREAD = 44,
+  /// Cannot issue a read/write on a future/stream while there is a
+  /// pending operation already.
+  WASMTIME_TRAP_CODE_CONCURRENT_FUTURE_STREAM_OP = 45,
+  /// A reference count (for e.g. an `error-context`) overflowed.
+  WASMTIME_TRAP_CODE_REFERENCE_COUNT_OVERFLOW = 46,
+  /// A read/write on a stream must be <2**28 items.
+  WASMTIME_TRAP_CODE_STREAM_OP_TOO_BIG = 47,
+  /// The guest either attempted to add a waitable to a waitable set while it
+  /// was being used in a synchronous operation or tried to use it in a
+  /// synchronous operation while it was added to a waitable set.
+  WASMTIME_TRAP_CODE_WAITABLE_SYNC_AND_ASYNC = 48,
+  /// An exception propagated out of a component without being caught.
+  WASMTIME_TRAP_CODE_UNCAUGHT_EXCEPTION = 49,
 };
 
 /**

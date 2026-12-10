@@ -3,6 +3,7 @@
 #include "config.hpp"
 #include "sha256.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <system_error>
@@ -156,7 +157,20 @@ std::string grepLines(std::string_view text, std::string_view needle) {
 std::string bookmarkPointer(const std::string& id, std::size_t shownLines, std::size_t totalLines) {
     std::size_t hidden = totalLines > shownLines ? totalLines - shownLines : 0;
     return "[" + id + ": " + std::to_string(hidden) + " of " + std::to_string(totalLines) +
-           " raw lines hidden -> icmg load " + id + " [--lines A-B | --grep TEXT]]\n";
+             " raw lines hidden -> icmg load " + id + " [--lines A-B | --grep TEXT]]\n";
+}
+
+std::string bookmarkForLossyOutput(const fs::path& dir, std::string_view raw,
+                                   std::size_t shownLines) {
+    if (std::getenv(kBookmarkOptOutEnv)) return {};
+    std::size_t total = countLines(raw);
+    if (total <= shownLines) return {};
+    try {
+        std::string id = saveBookmark(dir, raw);
+        return id.empty() ? std::string() : bookmarkPointer(id, shownLines, total);
+    } catch (...) {
+        return {};  // best-effort: never break the run
+    }
 }
 
 } // namespace icmg::core
