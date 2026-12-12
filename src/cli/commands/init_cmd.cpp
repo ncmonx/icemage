@@ -667,7 +667,7 @@ block() {
     log_block "$rule" "$msg"
     icmg rule-viol record "$rule" "$msg" 2>/dev/null &
     wait 2>/dev/null && true
-    icmg hookio emit PreToolUse --deny "LEASH [$rule]: $msg  (bypass: ICMG_LEASH_OFF=1 — logged)"
+    icmg hookio emit PreToolUse --deny "LEASH [$rule]: $msg  (bypass: ICMG_LEASH_OFF=1 in the agent's environment, not inline in the command — logged)"
     exit 2
 }
 NCMD=$(echo "$CMD" | tr -s '\t\n' '  ')
@@ -691,7 +691,28 @@ if [[ "$TOOL" == "Bash" || "$TOOL" == "PowerShell" ]]; then
     [[ "$NCMD" =~ git[[:space:]]+reset[[:space:]]+--hard ]]                && block "ID=15" "git reset --hard blocked. Destroys uncommitted work."
     [[ "$NCMD" =~ git[[:space:]]+clean[[:space:]]+-[a-zA-Z]*f ]]           && block "ID=16" "git clean -f blocked. Deletes untracked files."
     [[ "$NCMD" =~ git[[:space:]]+branch[[:space:]]+-D([[:space:]]|$) ]]    && block "ID=17" "git branch -D blocked. Confirm with user."
-    [[ "$NCMD" =~ git[[:space:]]+push[[:space:]]+[^[:space:]]+[[:space:]]+(main|master)([[:space:]]|$) ]] && block "ID=18" "Direct push to main/master blocked. Use PR workflow."
+    # #311: ID=18 honors a per-repo allowlist the USER writes:
+    # <repo>/.icmg/leash-allow, one `push-main:<remote>` per line. The repo is
+    # taken from a leading `cd <dir> &&` (else cwd). `[src:]main` refspecs count.
+    if [[ "$NCMD" =~ git[[:space:]]+push[[:space:]]+([^[:space:]-][^[:space:]]*)[[:space:]]+([^[:space:]]*:)?(main|master)([[:space:]]|$) ]]; then
+        _remote="${BASH_REMATCH[1]}"
+        _dir="."
+        if [[ "$NCMD" =~ ^[[:space:]]*cd[[:space:]]+\"([^\"]+)\" ]]; then _dir="${BASH_REMATCH[1]}"
+        elif [[ "$NCMD" =~ ^[[:space:]]*cd[[:space:]]+\'([^\']+)\' ]]; then _dir="${BASH_REMATCH[1]}"
+        elif [[ "$NCMD" =~ ^[[:space:]]*cd[[:space:]]+([^[:space:]\&\;]+) ]]; then _dir="${BASH_REMATCH[1]}"; fi
+        _top=$(git -C "$_dir" rev-parse --show-toplevel 2>/dev/null)
+        _ok=0
+        if [[ -n "$_top" && -f "$_top/.icmg/leash-allow" ]]; then
+            while IFS= read -r _l || [[ -n "$_l" ]]; do
+                _l="${_l%$'\r'}"
+                [[ "$_l" == "push-main:$_remote" ]] && _ok=1
+            done < "$_top/.icmg/leash-allow"
+        fi
+        [[ "$_ok" == "1" ]] || block "ID=18" "Direct push to main/master blocked. Use PR workflow. (A repo that allows it: the user adds 'push-main:$_remote' to <repo>/.icmg/leash-allow.)"
+    fi
+    # #311: only the user grants leash exceptions.
+    [[ "$NCMD" =~ leash-allow ]] && [[ "$NCMD" =~ (\>|tee|cp[[:space:]]|mv[[:space:]]|sed[[:space:]]+-i|Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item) ]] \
+        && block "ID=32" ".icmg/leash-allow is user-only. Ask the user to edit it."
     [[ "$NCMD" =~ git[[:space:]]+(filter-branch|filter-repo) ]]            && block "ID=19" "git history-rewrite blocked."
 
     # v1.34.0 A5: rebuild-when-fresh block. Refuse `cmake --build` when
@@ -765,6 +786,7 @@ fi
 if [[ "$TOOL" == "Write" ]]; then
     [[ "$FILEPATH" =~ icmg-git-leash\.sh ]]    && block "ID=30" "Cannot overwrite leash script."
     [[ "$FILEPATH" =~ settings\.local\.json ]] && block "ID=31" "settings.local.json write blocked — hook removal requires user confirmation."
+    [[ "$FILEPATH" =~ leash-allow ]] && block "ID=32" ".icmg/leash-allow is user-only. Ask the user to edit it."
 fi
 exit 0
 )BASH";
@@ -1540,6 +1562,9 @@ public:
             "  --overwrite-hooks  Replace hooks you edited locally (default keeps\n"
             "                  them and drops the new template as <file>.icmg-new;\n"
             "                  the replaced copy goes to .claude/.icmg-hook-backup/)\n"
+            "  --keep-hooks    Never replace a differing hook icmg has no record of\n"
+            "                  (also ICMG_KEEP_HOOKS=1; git-tracked hooks are always\n"
+            "                  kept). The new template lands as <file>.icmg-new\n"
             "  --strict-read   Hard-deny Read on large non-source files (>20KB);\n"
             "                  source extensions (.cs/.ts/.cpp/...) stay soft-mode\n";
     }
@@ -1556,6 +1581,10 @@ public:
         bool force       = hasFlag(args, "--force");
         bool strict_read = hasFlag(args, "--strict-read");
         overwrite_hooks_ = hasFlag(args, kOverwriteHooksFlag);
+        {
+            const char* kh = std::getenv(kKeepHooksEnv);
+            keep_hooks_ = hasFlag(args, kKeepHooksFlag) || (kh && std::string(kh) == "1");
+        }
         // v1.21.0 (I1, partial): --tool flag accepts cursor/windsurf/zed/codex/
         // copilot/opencode/gemini/amp. Currently emits a hint pointing at
         // each tool's per-project config location so the user can wire icmg
@@ -1913,6 +1942,11 @@ private:
     // #281: hook-refresh state (see hook_preserve.hpp).
     fs::path claude_dir_;
     std::map<std::string, std::string> hook_manifest_;
+    // #309: hooks git tracks under <root>/.claude (paths relative to .claude)
+    // + the --keep-hooks / ICMG_KEEP_HOOKS=1 opt-out. Either one keeps a
+    // differing hook that has no manifest record instead of replacing it.
+    std::set<std::string> git_tracked_hooks_;
+    bool keep_hooks_ = false;
     bool overwrite_hooks_ = false;
 
     // v1.20.5: ensure jq is on PATH. PostToolUse hooks use jq inline for
@@ -1993,6 +2027,14 @@ private:
         // each file against the hash recorded in .claude/.icmg-hook-manifest.json.
         claude_dir_ = root / ".claude";
         hook_manifest_ = loadHookManifest(claude_dir_);
+        git_tracked_hooks_.clear();
+        {
+            // #309: a git-tracked hook is curated by the repo; never clobber it
+            // just because icmg has no manifest record for it yet.
+            auto gr = core::safeExec({"git", "-C", claude_dir_.string(), "ls-files", "--", "."},
+                                     false, 5000);
+            if (gr.exit_code == 0) git_tracked_hooks_ = parseGitLsFiles(gr.out);
+        }
         n += writeFile(root / ".claude" / "hooks" / "icmg-bash-rewrite.sh", BASH_REWRITE_SH, true);
         n += writeFile(root / ".claude" / "hooks" / "icmg-shrink-read.sh", SHRINK_READ_SH, true);
         // Phase 45 T3: cap-output PostToolUse hook (auto-shrink Bash >50KB).
@@ -2923,14 +2965,14 @@ private:
         // printf with a here-string literal so the JSON survives shell
         // escaping unchanged. `cat >/dev/null` drains stdin so Claude Code
         // doesn't see EBADF.
+        // #310: the rule used to be printed on EVERY Read/Glob/Grep (~45 tok
+        // each, re-read from history on every later call). It now goes through
+        // `icmg hookio emit --once`: once per hook session, keyed by the
+        // payload session_id. No icmg on PATH -> drain stdin, emit nothing.
         const std::string hook_cmd =
-            "bash -c 'cat >/dev/null; "
-            "printf %s "
-            "'\\''{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\","
-            "\"additionalContext\":\"ICMG-FIRST RULE: Before Read/Glob/Grep, "
-            "use icmg first: icmg context <file>, icmg pack <task>, "
-            "icmg graph symbol <Name>, icmg recall <query>, "
-            "icmg graph search <query>. Direct tools only if icmg cannot cover it.\"}}'\\'''";
+            "bash -c 'command -v icmg >/dev/null 2>&1 || { cat >/dev/null; exit 0; }; "
+            "icmg hookio emit PreToolUse --once --ctx \"" + std::string(kIcmgFirstRuleText) +
+            "\" 2>/dev/null || true'";
 
         json& pre = gcfg["hooks"]["PreToolUse"];
         if (!pre.is_array()) pre = json::array();
@@ -2938,7 +2980,16 @@ private:
         // Check for existing entry.
         for (auto& entry : pre) {
             if (entry.contains("matcher") && entry["matcher"] == matcher) {
-                if (!force) {
+                // #310: an older icmg-written every-call printf hook is ours to
+                // upgrade without --force; a user-written one is left alone.
+                std::string cur;
+                if (entry.contains("hooks") && entry["hooks"].is_array() && !entry["hooks"].empty()
+                    && entry["hooks"][0].contains("command") && entry["hooks"][0]["command"].is_string())
+                    cur = entry["hooks"][0]["command"].get<std::string>();
+                const bool ours_old = cur != hook_cmd
+                    && cur.find("ICMG-FIRST RULE: Before Read/Glob/Grep") != std::string::npos
+                    && cur.find("--once") == std::string::npos;
+                if (!force && !ours_old) {
                     std::cout << "  = ~/.claude/settings.json icmg-first hook (exists; --force to overwrite)\n";
                     return 0;
                 }
@@ -3039,7 +3090,9 @@ private:
         std::string rel = fs::relative(p, fs::current_path(), ec).string();
         if (rel.empty()) rel = p.string();
         std::string err;
-        switch (decideHookAction(exists, current, content, recorded, overwrite_hooks_)) {
+        const bool keep_unrecorded = keep_hooks_ || git_tracked_hooks_.count(key) > 0;
+        switch (decideHookAction(exists, current, content, recorded, overwrite_hooks_,
+                                 keep_unrecorded)) {
         case HookAction::Unchanged:
             hook_manifest_[key] = hookHash(content);
             fs::remove(fs::path(p.string() + kHookNewSuffix), ec);

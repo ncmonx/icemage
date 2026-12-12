@@ -13,7 +13,19 @@ namespace icmg::cli {
 
 namespace fs = std::filesystem;
 
-std::string hookHash(const std::string& content) {
+// git autocrlf checks hooks out with CRLF; the template is LF. Compare and
+// hash on LF so a line-ending-only difference is not a "user edit" (an LF
+// file hashes exactly as before, so recorded manifests stay valid).
+std::string normalizeEol(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i)
+        if (!(s[i] == '\r' && i + 1 < s.size() && s[i + 1] == '\n')) out += s[i];
+    return out;
+}
+
+std::string hookHash(const std::string& raw) {
+    const std::string content = normalizeEol(raw);
     std::uint64_t h = 1469598103934665603ULL;          // FNV-1a offset basis
     for (unsigned char c : content) {
         h ^= c;
@@ -27,14 +39,28 @@ std::string hookHash(const std::string& content) {
 
 HookAction decideHookAction(bool exists, const std::string& current,
                             const std::string& tmpl,
-                            const std::string& recorded_hash, bool overwrite) {
+                            const std::string& recorded_hash, bool overwrite,
+                            bool keep_unrecorded) {
     if (!exists) return HookAction::Create;
-    if (current == tmpl) return HookAction::Unchanged;
+    if (current == tmpl || normalizeEol(current) == normalizeEol(tmpl))
+        return HookAction::Unchanged;
     if (!recorded_hash.empty() && hookHash(current) == recorded_hash)
         return HookAction::Upgrade;                    // pristine older template
     if (overwrite) return HookAction::BackupAndWrite;
     if (!recorded_hash.empty()) return HookAction::KeepUser;
+    if (keep_unrecorded) return HookAction::KeepUser;  // #309: tracked / opted out
     return HookAction::BackupAndWrite;                 // legacy: no record yet
+}
+
+std::set<std::string> parseGitLsFiles(const std::string& out) {
+    std::set<std::string> s;
+    std::istringstream in(out);
+    std::string line;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (!line.empty()) s.insert(line);
+    }
+    return s;
 }
 
 std::map<std::string, std::string> loadHookManifest(const fs::path& claude_dir) {

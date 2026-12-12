@@ -186,4 +186,42 @@ inline std::string chooseRitualSessionKey(const std::string& flagSid,
     return "";
 }
 
+// #309: a host can key the SAME session two ways -- the Edit hook reads the
+// payload id (`icemage-gui-45`) while the agent's own `icmg store` / an old
+// Bash hook falls back to env ICMG_SESSION_ID (`icemage-gui`). The steps then
+// land in a sibling state file and the Stop gate never clears. Two keys are
+// siblings when one is the other plus a `-`/`_` suffix. The gate merges the
+// done-steps of sibling (and env-keyed / legacy) files written AFTER the
+// owed file's last edit, so a step recorded under the other key still counts
+// but a stale one from an older run does not.
+inline bool ritualKeysRelated(const std::string& a, const std::string& b) {
+    if (a.empty() || b.empty() || a == b) return false;
+    const std::string& s = a.size() < b.size() ? a : b;
+    const std::string& l = a.size() < b.size() ? b : a;
+    if (l.compare(0, s.size(), s) != 0) return false;
+    char next = l[s.size()];
+    return next == '-' || next == '_';
+}
+
+// Union `own.done` with each sibling's done-set that is not older than the
+// owed state. Pure: the caller supplies (key, isNewer, done) per candidate.
+struct RitualSibling {
+    std::string key;            // "" = legacy shared .icmg/ritual.state
+    bool newerThanOwn = false;  // written at/after the owed file's last edit
+    std::set<RitualStep> done;
+};
+
+inline RitualState mergeRitualSiblings(RitualState own, const std::string& ownKey,
+                                       const std::string& envKey,
+                                       const std::vector<RitualSibling>& sibs) {
+    for (const auto& s : sibs) {
+        if (!s.newerThanOwn || s.key == ownKey) continue;
+        bool related = s.key.empty()                                   // legacy file
+                    || (!envKey.empty() && s.key == envKey)            // env-keyed
+                    || ritualKeysRelated(ownKey, s.key);               // sibling id
+        if (related) own.done.insert(s.done.begin(), s.done.end());
+    }
+    return own;
+}
+
 }  // namespace icmg::cli

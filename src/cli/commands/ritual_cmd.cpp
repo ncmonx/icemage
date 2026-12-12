@@ -96,9 +96,9 @@ std::optional<RitualStep> parseStep(const std::string& name) {
     return std::nullopt;
 }
 
-DiskState load() {
+DiskState loadFrom(const fs::path& p) {
     DiskState d;
-    std::ifstream f(statePath());
+    std::ifstream f(p);
     if (!f) return d;
     std::string line;
     if (std::getline(f, line)) { try { d.changedCount = std::stoi(line); } catch (...) {} }
@@ -108,6 +108,31 @@ DiskState load() {
         while (ss >> tok) if (auto st = parseStep(tok)) d.done.insert(*st);
     }
     return d;
+}
+
+DiskState load() { return loadFrom(statePath()); }
+
+// #309: gather every OTHER ritual state file (per-session + legacy) with its
+// done-set and whether it was written at/after `own`'s last edit, so the gate
+// can count steps recorded under a sibling key (see mergeRitualSiblings).
+std::vector<RitualSibling> collectSiblings(const fs::path& own) {
+    std::vector<RitualSibling> out;
+    std::error_code ec;
+    auto ownT = fs::last_write_time(own, ec);
+    if (ec) return out;                         // no owed file -> nothing to merge
+    auto add = [&](const fs::path& p, const std::string& key) {
+        std::error_code e2;
+        if (fs::equivalent(p, own, e2)) return;
+        auto t = fs::last_write_time(p, e2);
+        if (e2) return;
+        out.push_back({key, t >= ownT, loadFrom(p).done});
+    };
+    fs::path legacy = fs::path(".icmg") / "ritual.state";
+    if (fs::exists(legacy, ec)) add(legacy, "");
+    if (fs::is_directory(sessionDir(), ec))
+        for (auto& e : fs::directory_iterator(sessionDir(), ec))
+            if (e.path().extension() == ".state") add(e.path(), e.path().stem().string());
+    return out;
 }
 
 void save(const DiskState& d) {
@@ -146,8 +171,10 @@ public:
             "  check                 Exit 0 = satisfied, 2 = owed (for scripting)\n"
             "  gate                  If owed, print Stop-hook block JSON (else nothing)\n"
             "  clear                 Reset state (ritual completed)\n\n"
-            "State is per session: --session <id> > hook JSON session_id (gate, on\n"
-            "stdin) > env ICMG_SESSION_ID > legacy shared .icmg/ritual.state.\n\n"
+            "State is per session: --session <id> > hook JSON session_id (gate always,\n"
+            "other actions with --hook-stdin) > env ICMG_SESSION_ID > legacy shared\n"
+            ".icmg/ritual.state. gate/check/status also count steps recorded under a\n"
+            "sibling key (env id, <id>-N, legacy) written after the last edit (#309).\n\n"
             "Required after a change: store + wflog (the judgment steps). Graph auto-\n"
             "scans at turn end; graph/zone/verify are advisory (tracked, never block).\n"
             "Opt out of the gate: ICMG_NO_RITUAL_GATE=1.\n";
@@ -157,14 +184,17 @@ public:
         if (args.empty() || hasFlag(args, "--help")) { usage(); return 0; }
         const std::string action = args[0];
 
-        // Resolve the per-session key. Only `gate` reads stdin (the Stop hook
-        // pipes its JSON there); edit/bash hooks pass --session explicitly.
+        // Resolve the per-session key. `gate` always reads stdin (the Stop hook
+        // pipes its JSON there); other actions only with --hook-stdin (#309:
+        // `printf '%s' "$INPUT" | icmg ritual saw-line "$cmd" --hook-stdin`),
+        // so a plain CLI call never blocks waiting on a terminal.
+        const char* envRaw = std::getenv("ICMG_SESSION_ID");
+        const std::string envKey = sanitizeRitualSessionKey(envRaw ? envRaw : "");
         {
-            const char* env = std::getenv("ICMG_SESSION_ID");
             std::string flagSid = flagValue(args, "--session");
-            std::string hookSid = (flagSid.empty() && action == "gate")
-                                      ? hookSessionFromStdin() : "";
-            g_sessionKey = chooseRitualSessionKey(flagSid, hookSid, env ? env : "");
+            bool readStdin = action == "gate" || hasFlag(args, "--hook-stdin");
+            std::string hookSid = (flagSid.empty() && readStdin) ? hookSessionFromStdin() : "";
+            g_sessionKey = chooseRitualSessionKey(flagSid, hookSid, envKey);
         }
 
         if (action == "touch") {
@@ -202,7 +232,7 @@ public:
             // joined by &&/||/;/|. Replaces the fragile single-token `saw` parse
             // in the Bash hook (which missed `RAW=1 icmg store` and chained cmds).
             if (args.size() < 2) return 0;
-            if (args[1] == "--session") return 0;      // no command line given
+            if (args[1] == "--session" || args[1] == "--hook-stdin") return 0;  // no cmd line
             auto steps = parseSyncStepsFromCommandLine(args[1]);
             if (steps.empty()) return 0;
             DiskState d = load();
@@ -238,17 +268,23 @@ public:
         }
 
         DiskState d = load();
-        RitualVerdict v = evaluateRitual(toCore(d));
+        // #309: count steps a sibling key recorded after our last edit.
+        RitualState merged = mergeRitualSiblings(toCore(d), g_sessionKey, envKey,
+                                                 collectSiblings(statePath()));
+        RitualVerdict v = evaluateRitual(merged);
+        if (d.changedCount > 0 && !v.owed && merged.done.size() > d.done.size()) {
+            save(DiskState{});                         // satisfied via sibling: clear
+        }
+        const std::string keyLabel = g_sessionKey.empty() ? "shared" : g_sessionKey;
 
         if (action == "status") {
-            std::cout << "icmg ritual [" << (g_sessionKey.empty() ? "shared" : g_sessionKey)
-                      << "]: "
+            std::cout << "icmg ritual [" << keyLabel << "]: "
                       << (d.changedCount == 0 ? "no pending change"
                           : (v.owed ? "OWED" : "satisfied"))
                       << " (" << d.changedCount << " edit(s) since last sync)\n";
-            if (!d.done.empty()) {
+            if (!merged.done.empty()) {
                 std::cout << "  done:    ";
-                for (RitualStep s : d.done) std::cout << ritualStepName(s) << " ";
+                for (RitualStep s : merged.done) std::cout << ritualStepName(s) << " ";
                 std::cout << "\n";
             }
             if (v.owed) {
@@ -274,7 +310,7 @@ public:
             // Stop-hook contract: decision:block forces the model to continue
             // and address the reason before the turn can end.
             std::cout <<
-                "{\"decision\":\"block\",\"reason\":\"[icmg ritual] you edited code this "
+                "{\"decision\":\"block\",\"reason\":\"[icmg ritual @ " << keyLabel << "] you edited code this "
                 "session but the post-change sync is incomplete. Run the missing step(s): " << miss <<
                 ". (icmg store decisions-<area> \\\"what+why\\\"; icmg wflog save --goal \\\"...\\\" "
                 "--decisions \\\"...\\\"). Graph auto-scans at turn end. Set ICMG_NO_RITUAL_GATE=1 to disable.\"}";
