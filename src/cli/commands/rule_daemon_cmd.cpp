@@ -11,6 +11,7 @@
 #include "../../core/config.hpp"
 #include "../../core/path_utils.hpp"
 #include "../../core/exec_utils.hpp"
+#include "../../core/spawn_detached.hpp"   // detachChildStdio
 #include "../../daemon/rule_daemon.hpp"
 #include "../../daemon/rule_daemon_client.hpp"
 #include <iostream>
@@ -128,6 +129,7 @@ public:
             if (pid < 0) { std::cerr << "rule-daemon: fork failed\n"; return 1; }
             if (pid == 0) {
                 setsid();
+                core::detachChildStdio();   // else the daemon pins the caller's stdout pipe
                 execlp("icmg", "icmg", "rule-daemon", "run", nullptr);
                 _exit(1);
             }

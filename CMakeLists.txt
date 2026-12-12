@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.28)
 # Modules-capable on Win. MSYS2 mingw64 (libstdc++) NOT yet.
 # Set UNCONDITIONAL before project() -- harmless when ICMG_USE_MODULES=OFF.
 set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "451f2fe2-a8a2-47c3-bc32-94786d8fc91b")
-project(icmg VERSION 2.34.2 LANGUAGES CXX C)
+project(icmg VERSION 2.34.3 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 23)  # v1.40.0 M1+: bumped 20 -> 23 per phased plan  # v1.40.0 M1: bumped from 17 -- enables std::format/expected/concepts/ranges
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -1117,6 +1117,16 @@ if(ICMG_MONO_TEST)
         target_link_options(icmg_test PRIVATE "/MANIFEST:NO")
     endif()
     add_test(NAME icmg_test COMMAND icmg_test)
+endif()
+
+# #311: git-leash hook E2E (runs the generated hook against crafted payloads).
+# Git Bash first on Windows: System32\bash.exe is WSL and cannot run icmg.exe paths.
+find_program(ICMG_BASH_EXE bash HINTS "C:/Program Files/Git/bin" "C:/Program Files/Git/usr/bin")
+if(ICMG_BASH_EXE)
+    add_test(NAME e2e_leash_allow
+             COMMAND ${ICMG_BASH_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e_leash_allow.sh)
+    set_tests_properties(e2e_leash_allow PROPERTIES
+        ENVIRONMENT "ICMG_BIN=$<TARGET_FILE:icmg>" TIMEOUT 120)
 endif()
 
 # ---------------------------------------------------------------------------

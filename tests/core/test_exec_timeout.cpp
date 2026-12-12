@@ -74,3 +74,40 @@ TEST("resolveOnPath #295: explicit path and unknown names pass through") {
               std::string("no_such_prog_295_zz"));
 }
 #endif
+
+// ---- #311 CI hang: a detached child must not pin its caller's stdout pipe ----
+// `icmg init` ran `icmg rule-daemon start` through safeExecShell; the forked
+// daemon kept the pipe's write end as its stdout, so the read loop never saw
+// EOF and init hung (Linux/macOS only -- Windows spawns with bInheritHandles
+// FALSE). Here a fork stands in for the caller: its stdout is our pipe, it
+// spawnDetached()s a 3 s sleeper and exits. EOF must arrive long before 3 s.
+#ifndef _WIN32
+#include "../../src/core/spawn_detached.hpp"
+#include <poll.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+TEST("spawnDetached #311: detached child does not hold the caller's stdout pipe") {
+    int p[2];
+    ASSERT_TRUE(pipe(p) == 0);
+    pid_t caller = fork();
+    ASSERT_TRUE(caller >= 0);
+    if (caller == 0) {
+        dup2(p[1], STDOUT_FILENO);
+        dup2(p[1], STDERR_FILENO);
+        close(p[0]); close(p[1]);
+        icmg::core::spawnDetached({"sleep", "3"});
+        _exit(0);
+    }
+    close(p[1]);
+    int st = 0; waitpid(caller, &st, 0);
+    struct pollfd fd = {p[0], POLLIN, 0};
+    bool eof = false;
+    char buf[64];
+    while (poll(&fd, 1, 1500) > 0) {
+        if (read(p[0], buf, sizeof buf) <= 0) { eof = true; break; }
+    }
+    close(p[0]);
+    ASSERT_TRUE(eof);
+}
+#endif
