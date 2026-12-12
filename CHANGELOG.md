@@ -4,6 +4,37 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.3
+
+**Fix: the ritual gate clears, hook refresh keeps your hooks, hooks cost fewer tokens.**
+
+- Ritual Stop gate (#309): when `touch` and `store`/`wflog` land under
+  different keys for one session (hook payload `icemage-gui-45` vs env
+  `icemage-gui`), the gate now also counts steps from the sibling key (or the
+  legacy shared file) written after the last edit. An unrelated session never
+  clears yours. The block message names the session it checked
+  (`[icmg ritual @ <id>]`). Every `ritual` action accepts `--hook-stdin` to
+  take the id from the hook JSON.
+- Hook refresh (#309): `icmg update --apply` / `init --install-hooks --force`
+  no longer replaces a git-tracked hook that icmg has no record of. It keeps
+  the file and writes the new template as `<file>.icmg-new`. New
+  `--keep-hooks` (or `ICMG_KEEP_HOOKS=1`) applies the same rule to untracked
+  hooks. `--overwrite-hooks` still replaces them, after a backup.
+- Token cost (#310): the global `ICMG-FIRST RULE` PreToolUse line now shows
+  once per session instead of on every Read/Glob/Grep, via
+  `icmg hookio emit --once`. Hook refresh upgrades the old every-call hook.
+- Git leash (#311): ID=18 (direct push to main) honors a per-repo allowlist
+  the user writes, `<repo>/.icmg/leash-allow` with `push-main:<remote>`
+  lines. It also catches `HEAD:main` refspecs. Agents cannot write that file
+  (ID=32). The bypass hint now says `ICMG_LEASH_OFF=1` must be set in the
+  agent's environment, because inline in the command it does nothing.
+- Hook refresh treats a CRLF-only difference as unchanged.
+- Linux/macOS: `icmg init` could hang forever. `rule-daemon start` forked the
+  daemon with the caller's stdout still attached, so whoever read init's
+  output through a pipe never saw it end. Detached children now point
+  stdin/stdout/stderr at `/dev/null` (`rule-daemon start` and every
+  `spawnDetached` caller).
+
 ## v2.34.2
 
 **Fix: the Windows zip was missing DLLs.**

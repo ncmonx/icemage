@@ -20,6 +20,7 @@
 #include "../../core/inject_dedup.hpp"
 #include "../../core/stdin_util.hpp"   // v2.0.x #2: TTY-guarded stdin slurp (no hang)
 
+#include <filesystem>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -223,6 +224,8 @@ public:
             "Actions:\n"
             "  get <dotted.path>            Read stdin JSON, print value at path\n"
             "  emit <event> --ctx <str>     Emit additionalContext envelope\n"
+            "     [--once]                  ...at most once per session (session_id\n"
+            "                               read from the hook JSON on stdin)\n"
             "  emit <event> --deny <reason> Emit PreToolUse deny envelope\n"
             "  escape                       Read stdin → JSON-quoted string\n";
     }
@@ -265,6 +268,19 @@ public:
             // session, skip — LLM still has it from prior turn. Caller
             // opts out via ICMG_NO_DEDUP=1 env or --no-dedup flag.
             bool no_dedup = hasFlag(args, "--no-dedup");
+            // #310: --once = emit this ctx at most once per hook session
+            // (session_id from the hook JSON on stdin; on-disk marker because
+            // every hook call is a fresh process). No session id -> emit.
+            if (hasFlag(args, "--once") && has_ctx && !has_deny) {
+                std::string sid = getPath(slurpStdin(), "session_id");
+                std::error_code tec;
+                auto tmp = std::filesystem::temp_directory_path(tec);
+                if (!tec && !core::inject_dedup::claimOnce(tmp.string(), sid, ctx)) {
+                    std::cout << "{}";
+                    return 0;
+                }
+                no_dedup = true;   // already decided; skip in-proc dedup
+            }
             const char* env_off = std::getenv("ICMG_NO_DEDUP");
             if (env_off && (env_off[0]=='1'||env_off[0]=='y'||env_off[0]=='Y')) {
                 no_dedup = true;

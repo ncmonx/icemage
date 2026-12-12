@@ -3,6 +3,7 @@
 #ifdef _WIN32
   #include <windows.h>
 #else
+  #include <fcntl.h>
   #include <unistd.h>
   #include <sys/types.h>
 #endif
@@ -36,6 +37,7 @@ bool spawnDetached(const std::vector<std::string>& argv) {
     if (pid < 0) return false;
     if (pid == 0) {
         setsid();
+        detachChildStdio();
         std::vector<char*> cargv;
         for (auto& a : argv) cargv.push_back(const_cast<char*>(a.c_str()));
         cargv.push_back(nullptr);
@@ -45,5 +47,16 @@ bool spawnDetached(const std::vector<std::string>& argv) {
     return true; // parent
 #endif
 }
+
+#ifndef _WIN32
+void detachChildStdio() {
+    int fd = open("/dev/null", O_RDWR);
+    if (fd < 0) return;
+    dup2(fd, STDIN_FILENO);
+    dup2(fd, STDOUT_FILENO);
+    dup2(fd, STDERR_FILENO);
+    if (fd > STDERR_FILENO) close(fd);
+}
+#endif
 
 } // namespace icmg::core

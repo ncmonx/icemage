@@ -146,3 +146,40 @@ TEST("ritual parse: icmg.exe basename (Windows) still detected") {
     ASSERT_EQ(v.size(), (size_t)1);
     ASSERT_EQ((int)v[0], (int)RitualStep::Wflog);
 }
+
+// #309: touch keyed `icemage-gui-45` (hook payload), store/wflog keyed
+// `icemage-gui` (env) -> the gate must still see the steps.
+TEST("ritual siblings: <id>-N and <id> are related, unrelated prefixes are not") {
+    ASSERT_TRUE(ritualKeysRelated("icemage-gui-45", "icemage-gui"));
+    ASSERT_TRUE(ritualKeysRelated("icemage-gui", "icemage-gui_7"));
+    ASSERT_FALSE(ritualKeysRelated("icemage-gui", "icemage-gui"));
+    ASSERT_FALSE(ritualKeysRelated("icemage-gui", "icemage-guix"));
+    ASSERT_FALSE(ritualKeysRelated("abc", "xyz-abc"));
+    ASSERT_FALSE(ritualKeysRelated("", "abc"));
+}
+
+TEST("ritual siblings: env-keyed steps written after the edit clear the gate") {
+    RitualState own; own.changed = true;
+    std::vector<RitualSibling> sibs{
+        {"icemage-gui", true, {RitualStep::Store, RitualStep::Wflog, RitualStep::Verify}}};
+    auto m = mergeRitualSiblings(own, "icemage-gui-45", "icemage-gui", sibs);
+    ASSERT_FALSE(evaluateRitual(m).owed);
+}
+
+TEST("ritual siblings: stale sibling (older than the edit) does NOT count") {
+    RitualState own; own.changed = true;
+    std::vector<RitualSibling> sibs{{"icemage-gui", false, {RitualStep::Store, RitualStep::Wflog}}};
+    ASSERT_TRUE(evaluateRitual(mergeRitualSiblings(own, "icemage-gui-45", "", sibs)).owed);
+}
+
+TEST("ritual siblings: an unrelated concurrent session never clears ours") {
+    RitualState own; own.changed = true;
+    std::vector<RitualSibling> sibs{{"other-session", true, {RitualStep::Store, RitualStep::Wflog}}};
+    ASSERT_TRUE(evaluateRitual(mergeRitualSiblings(own, "icemage-gui-45", "icemage-gui", sibs)).owed);
+}
+
+TEST("ritual siblings: legacy shared file (old hook, no session) counts") {
+    RitualState own; own.changed = true;
+    std::vector<RitualSibling> sibs{{"", true, {RitualStep::Store, RitualStep::Wflog}}};
+    ASSERT_FALSE(evaluateRitual(mergeRitualSiblings(own, "sess-1", "", sibs)).owed);
+}

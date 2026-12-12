@@ -22,4 +22,13 @@ void resetSession();
 // Number of unique hashes seen since last reset.
 size_t uniqueCount();
 
+// #310: hooks run as one-shot processes, so the in-memory set above never
+// dedups across calls. `onceMarkerName` names an on-disk marker for (session,
+// content); "" when there is no session id (caller then always emits -- we
+// never silence a rule we cannot scope). `claimOnce` atomically creates the
+// marker in `dir`: true = first emit this session, false = already emitted.
+std::string onceMarkerName(const std::string& sessionId, const std::string& content);
+bool claimOnce(const std::string& dir, const std::string& sessionId,
+               const std::string& content);
+
 }  // namespace icmg::core::inject_dedup

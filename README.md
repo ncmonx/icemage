@@ -86,6 +86,7 @@ The AI keeps its full intelligence. Your wallet keeps more of its money.
 
 ## ✨ What's new
 
+- **v2.34.3** — **Fixes for agent hosts.** The ritual Stop gate clears when one session records under two ids; `icmg update --apply` keeps hooks you edited (new template goes to `<file>.icmg-new`); the ICMG-FIRST hook line shows once per session; git-leash honors a per-repo `.icmg/leash-allow` push allowlist you write yourself.
 - **v2.34.2** — **Fix.** The Windows zip now includes `libcrypto-3-x64.dll` and the VC runtime; v2.33.x–v2.34.1 could fail to start with `STATUS_DLL_NOT_FOUND` on a clean machine. Releases are now blocked if any needed DLL is missing.
 - **v2.34.1** — **Security + fixes.** WASM runtime wasmtime 43 → 48.0.11 LTS (Dec 2026 advisories, 2 critical; no more `libzstd.dll` dependency). `icmg update --apply` no longer fails with "file in use" when the system path is the install folder itself.
 - **v2.34.0** — **Security refresh + MCP 2026-07-28.** SQLite 3.55.0, llama.cpp b13097 (CVE-2026-27940), onnxruntime 1.32.0, tree-sitter 0.27.2, nlohmann/json 3.12.0. The MCP server speaks the stateless 2026-07-28 protocol and serves your `.claude/skills` over MCP (`skills/list`, `skills/get`, `skill://`, sha256 manifests). When `icmg run` shortens output it now leaves a `bm-…` pointer: `icmg load <id>` gets the raw lines back (`--lines`, `--grep`).

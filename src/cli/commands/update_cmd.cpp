@@ -218,6 +218,8 @@ public:
             "Options:\n"
             "  --channel preview      Use latest pre-release\n"
             "  --skip-verify          Skip SHA256 check (not recommended)\n"
+            "  --keep-hooks           Hook refresh never replaces a differing hook icmg\n"
+            "                         has no record of (same as ICMG_KEEP_HOOKS=1)\n"
             "  --json\n";
     }
 
@@ -230,6 +232,14 @@ public:
             _putenv_s("ICMG_NO_DEFENDER", "1");
 #else
             setenv("ICMG_NO_DEFENDER", "1", 1);
+#endif
+        }
+        if (hasFlag(args, "--keep-hooks")) {
+            // #309: inherited by the `icmg init` hook-refresh children below.
+#ifdef _WIN32
+            _putenv_s("ICMG_KEEP_HOOKS", "1");
+#else
+            setenv("ICMG_KEEP_HOOKS", "1", 1);
 #endif
         }
         bool rollback = hasFlag(args, "--rollback");

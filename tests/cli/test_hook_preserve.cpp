@@ -10,6 +10,7 @@
 // backed up to <file>.user-bak before being replaced.
 #include "../test_main.hpp"
 #include "../../src/cli/hook_preserve.hpp"
+#include "../../src/core/inject_dedup.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -55,6 +56,68 @@ TEST("hook_preserve: --overwrite-hooks forces backup+write of user edits") {
 TEST("hook_preserve: legacy file without record that differs -> backup+write") {
     ASSERT_TRUE(decideHookAction(true, "LEGACY", "NEW", "", false)
                 == HookAction::BackupAndWrite);
+}
+
+// #309: icmg 2.34.2 wrote its first manifest in a repo whose hooks were
+// hardened + git-tracked, took the legacy branch and clobbered all of them.
+TEST("hook_preserve: legacy differing file is KEPT when tracked / --keep-hooks") {
+    ASSERT_TRUE(decideHookAction(true, "HARDENED", "NEW", "", false, true)
+                == HookAction::KeepUser);
+}
+
+TEST("hook_preserve: keep_unrecorded never blocks a pristine upgrade or create") {
+    ASSERT_TRUE(decideHookAction(true, "OLD", "NEW", hookHash("OLD"), false, true)
+                == HookAction::Upgrade);
+    ASSERT_TRUE(decideHookAction(false, "", "NEW", "", false, true) == HookAction::Create);
+}
+
+TEST("hook_preserve: --overwrite-hooks still wins over keep_unrecorded") {
+    ASSERT_TRUE(decideHookAction(true, "HARDENED", "NEW", "", true, true)
+                == HookAction::BackupAndWrite);
+}
+
+TEST("hook_preserve: CRLF-only difference is Unchanged / Upgrade, not a user edit") {
+    ASSERT_TRUE(decideHookAction(true, "a\r\nb\r\n", "a\nb\n", "", false, true)
+                == HookAction::Unchanged);
+    ASSERT_TRUE(decideHookAction(true, "OLD\r\n", "NEW\n", hookHash("OLD\n"), false, false)
+                == HookAction::Upgrade);
+    ASSERT_EQ(hookHash("x\ny\n"), hookHash("x\r\ny\r\n"));
+    ASSERT_TRUE(hookHash("x\n") != hookHash("y\n"));
+}
+
+TEST("hook_preserve: git ls-files output parses CRLF-safe") {
+    auto s = icmg::cli::parseGitLsFiles("hooks/icmg-cap-output.sh\r\ngrep-hook.js\n\n");
+    ASSERT_EQ((int)s.size(), 2);
+    ASSERT_TRUE(s.count("hooks/icmg-cap-output.sh") == 1);
+    ASSERT_TRUE(s.count("grep-hook.js") == 1);
+}
+
+// #310: ICMG-FIRST rule once per session (on-disk marker, per-process hooks).
+TEST("hook once: first claim emits, second is quiet, other session emits") {
+    namespace dd = icmg::core::inject_dedup;
+    fs::path dir = fs::temp_directory_path() / "icmg_hook_once_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    ASSERT_TRUE(dd::claimOnce(dir.string(), "sess-A", "RULE"));
+    ASSERT_FALSE(dd::claimOnce(dir.string(), "sess-A", "RULE"));
+    ASSERT_TRUE(dd::claimOnce(dir.string(), "sess-B", "RULE"));
+    ASSERT_TRUE(dd::claimOnce(dir.string(), "sess-A", "OTHER RULE"));
+    // no session id -> never silenced
+    ASSERT_TRUE(dd::claimOnce(dir.string(), "", "RULE"));
+    ASSERT_TRUE(dd::claimOnce(dir.string(), "", "RULE"));
+    // hostile session id stays inside dir
+    auto n = dd::onceMarkerName("../../x y", "R");
+    ASSERT_TRUE(n.find('/') == std::string::npos && n.find(' ') == std::string::npos);
+    fs::remove_all(dir, ec);
+}
+
+TEST("hook once: rule text is safe inside bash -c '...' + JSON") {
+    std::string t = icmg::cli::kIcmgFirstRuleText;
+    ASSERT_TRUE(t.find('\'') == std::string::npos);
+    ASSERT_TRUE(t.find('"') == std::string::npos);
+    ASSERT_TRUE(t.find('$') == std::string::npos);
+    ASSERT_TRUE(t.find('`') == std::string::npos);
 }
 
 TEST("hook_preserve: manifest round-trips through the .claude dir") {
