@@ -4,6 +4,22 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.5
+
+**Git leash: direct push to main is blocked on public remotes only.**
+
+- ID=18 used to block `git push <any remote> main` (and `HEAD:main`). A
+  project often keeps a private mirror, sometimes a develop one too, whose
+  main is pushed to as routine; those pushes now pass.
+- Still blocked by default: `origin`, `upstream`, and any URL or path target
+  (contains `/`, `:` or `@`). The list lives in one place,
+  `LEASH_PUBLIC_REMOTES` in the leash template.
+- `<repo>/.icmg/leash-allow` (user-written only, #311) gains
+  `protect-main:<remote>` to guard another remote; `push-main:<remote>` still
+  lifts the guard and wins over `protect-main`.
+- CI: Linux and macOS keep a ccache cache between runs (#318, #319). Warm
+  jobs: Linux ~20 min -> ~3.5 min, macOS ~16-23 min -> ~7 min.
+
 ## v2.34.4
 
 **Fix: hook templates fail closed again and keep the downstream hardening (#314).**

@@ -14,14 +14,16 @@ run() { # $1 tool  $2 command/filepath  $3 label  $4 expect(allow|block)
   got=allow; [[ "$out" == *deny* || $rc == 2 ]] && got=block
   if [[ "$got" == "$5" ]]; then echo "ok   $3"; else echo "FAIL $3 (got $got): $out"; FAILS=$((FAILS+1)); fi
 }
-# no allow file -> blocked, both refspec forms
-run Bash "cd \"$R\" && git push private main" "no allowlist: push private main" x block
-run Bash "cd \"$R\" && git push private HEAD:main" "no allowlist: HEAD:main" x block
-mkdir -p "$R/.icmg"; printf 'push-main:private\r\n' > "$R/.icmg/leash-allow"
-run Bash "cd \"$R\" && git push private HEAD:main" "allowlisted remote (quoted cd, CRLF file)" x allow
-run Bash "cd \"$R\" && git push private main" "allowlisted remote plain main" x allow
+# no allow file -> public remote blocked (both refspec forms), private mirror allowed
+run Bash "cd \"$R\" && git push upstream main" "no allowlist: push upstream main" x block
+run Bash "cd \"$R\" && git push upstream HEAD:main" "no allowlist: HEAD:main" x block
+run Bash "cd \"$R\" && git push private main" "no allowlist: private mirror main allowed" x allow
+mkdir -p "$R/.icmg"; printf 'push-main:upstream\r\nprotect-main:develop\r\n' > "$R/.icmg/leash-allow"
+run Bash "cd \"$R\" && git push upstream HEAD:main" "allowlisted remote (quoted cd, CRLF file)" x allow
+run Bash "cd \"$R\" && git push upstream main" "allowlisted remote plain main" x allow
+run Bash "cd \"$R\" && git push develop main" "protect-main remote blocked" x block
 run Bash "cd \"$R\" && git push origin main" "other remote still blocked" x block
-run Bash "git push private main" "no cd, cwd outside repo -> blocked" x block
+run Bash "git push upstream main" "no cd, cwd outside repo -> blocked" x block
 run Bash "git push private feature-x" "non-main push untouched" x allow
 run Bash "echo push-main:origin >> .icmg/leash-allow" "agent bash write to allowlist" x block
 run Bash "cat .icmg/leash-allow" "reading allowlist is fine" x allow
