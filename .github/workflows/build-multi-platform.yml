@@ -46,6 +46,12 @@ jobs:
             libssl-dev ccache \
             libvulkan-dev glslc spirv-headers spirv-tools
 
+      - name: Install deps (macOS)
+        if: startsWith(matrix.runner, 'macos')
+        run: |
+          brew update
+          brew install cmake ninja ccache zlib openssl@3 libomp molten-vk shaderc vulkan-headers vulkan-loader spirv-headers spirv-tools
+
       # Linux build was ~20 min of a ~22 min job, every run compiled from zero
       # (~11 min icmg_lib, ~5.5 min llama/ggml/tree-sitter, ~4 min tests).
       # CMakeLists.txt already routes every target (vendored ones too) through
@@ -54,21 +60,23 @@ jobs:
       # same object a fresh compile would give. Restore order: this commit,
       # then the newest cache of this branch/PR, then main's (PRs and tags can
       # read main's cache; main never reads a PR's).
-      - name: ccache (Linux)
-        if: startsWith(matrix.runner, 'ubuntu')
+      # macOS uses the same cache (Build step 4-12 min); see Configure (macOS)
+      # for the Clang-only PCH flag.
+      - name: ccache (Linux/macOS)
+        if: ${{ !startsWith(matrix.runner, 'windows') }}
         run: |
           echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
           echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           echo "CCACHE_MAXSIZE=2G" >> "$GITHUB_ENV"
-          # icmg_lib uses a GCC precompiled header; without this ccache marks
+          # icmg_lib uses a precompiled header; without this ccache marks
           # every PCH compile "Could not use precompiled header" (see also
           # SCAN_FOR_MODULES in Configure). The .gch is rebuilt seconds before
           # its users, so the mtime/ctime "too new" check must be relaxed too;
           # file contents are still hashed.
           echo "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime" >> "$GITHUB_ENV"
 
-      - name: Restore ccache (Linux)
-        if: startsWith(matrix.runner, 'ubuntu')
+      - name: Restore ccache (Linux/macOS)
+        if: ${{ !startsWith(matrix.runner, 'windows') }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.ccache
@@ -76,15 +84,9 @@ jobs:
           restore-keys: |
             ccache-${{ matrix.os }}-
 
-      - name: Reset ccache stats (Linux)
-        if: startsWith(matrix.runner, 'ubuntu')
+      - name: Reset ccache stats (Linux/macOS)
+        if: ${{ !startsWith(matrix.runner, 'windows') }}
         run: ccache -z
-
-      - name: Install deps (macOS)
-        if: startsWith(matrix.runner, 'macos')
-        run: |
-          brew update
-          brew install cmake ninja zlib openssl@3 libomp molten-vk shaderc vulkan-headers vulkan-loader spirv-headers spirv-tools
 
       - name: Install deps (Windows / MSYS2)
         if: startsWith(matrix.runner, 'windows')
@@ -139,8 +141,16 @@ jobs:
       - name: Configure (macOS)
         if: startsWith(matrix.runner, 'macos')
         run: |
+          # -fno-pch-timestamp: Clang embeds header mtimes in a .pch; a .pch
+          # restored from ccache after a fresh checkout would then fail with
+          # "file has been modified since the precompiled header was built".
+          # CMake does not add it; ccache requires it for Clang PCH. No-op
+          # for compiles that do not use a PCH.
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+            "-DCMAKE_C_FLAGS=-Xclang -fno-pch-timestamp" \
+            "-DCMAKE_CXX_FLAGS=-Xclang -fno-pch-timestamp" \
             -DICMG_USE_ONNX=ON \
             -DICMG_USE_TREESITTER=ON \
             -DICMG_USE_ENCRYPTION=ON \
@@ -158,8 +168,8 @@ jobs:
         if: ${{ !startsWith(matrix.runner, 'windows') }}
         run: cmake --build build --target icmg icmg_test --parallel
 
-      - name: ccache stats (Linux)
-        if: startsWith(matrix.runner, 'ubuntu')
+      - name: ccache stats (Linux/macOS)
+        if: ${{ !startsWith(matrix.runner, 'windows') }}
         run: ccache -sv
 
       # ---- test -------------------------------------------------------------
