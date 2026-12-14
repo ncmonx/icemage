@@ -4,6 +4,20 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.6
+
+**Git leash: the allowlist guard (ID=32) blocks writes to the file, not mentions of it.**
+
+- ID=32 used to block any command that named the leash allowlist and had a
+  `>`, `cp`, `sed -i`... anywhere, so PR bodies and commit messages that
+  mentioned the file next to `<remote>` were refused.
+- It now blocks a redirect whose target names the file (quoted, `$(...)` or
+  glob targets too), a writer command in the same simple command (tee, cp,
+  mv, sed -i, perl, curl -o, Set-Content, Out-File, ...), and indirection: a
+  variable assigned the path, xargs, read loops or eval, when the command
+  writes anywhere.
+- Tests: 16 write forms blocked, 5 mention-only commands allowed.
+
 ## v2.34.5
 
 **Git leash: direct push to main is blocked on public remotes only.**

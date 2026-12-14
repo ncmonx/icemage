@@ -161,10 +161,47 @@ if [[ "$TOOL" == "Bash" || "$TOOL" == "PowerShell" ]]; then
         fi
         [[ "$_prot" == "1" && "$_ok" != "1" ]] && block "ID=18" "Direct push to main/master of public remote '$_remote' blocked. Use PR workflow. (The user can allow it with 'push-main:$_remote' in <repo>/.icmg/leash-allow.)"
     fi
-    # #311: only the user grants leash exceptions. Matched on NCMD, not SCAN:
-    # a quoted target ("> '.icmg/leash-allow'") must not hide the write.
-    [[ "$NCMD" =~ leash-allow ]] && [[ "$NCMD" =~ (\>|tee|cp[[:space:]]|mv[[:space:]]|sed[[:space:]]+-i|Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item) ]] \
-        && block "ID=32" ".icmg/leash-allow is user-only. Ask the user to edit it."
+    # #311: only the user grants leash exceptions (ID=32). Blocks a write whose
+    # TARGET is the allowlist, not every command that merely names it: a PR
+    # body or commit message saying "push-main:<remote> in .icmg/leash-allow"
+    # used to trip it on the `>` of `<remote>`. Matched on NCMD, not SCAN: a
+    # quoted target ("> '.icmg/leash-allow'") must not hide the write.
+    # Caught: a redirect whose target token names it (also $(...) and glob
+    # targets), a writer command in the same simple command, and indirection
+    # (a variable assigned the path, xargs, read loops, eval) when the command
+    # writes anywhere.
+    LEASH_ALLOW_RX='leash(-allow|-?[A-Za-z]*[*?[])'
+    LEASH_REDIR_RX=">[>|]?[[:space:]]*('[^']*'|\"[^\"]*\"|\\\$\\([^)]*\\)|\`[^\`]*\`|[^[:space:];&|<>]+)(.*)\$"
+    LEASH_WRITE_RX=$'(^|[[:space:]"\'(`])(tee|cp|mv|install|dd|ln|truncate|rsync|curl|wget|checkout|restore|node|python[0-9.]*|py|ruby|php|perl|awk|gawk|Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|Invoke-WebRequest|iwr|sc|ac)([[:space:]]|$)'
+    LEASH_SED_RX='(^|[[:space:]])sed[[:space:]]'
+    LEASH_INPLACE_RX='[[:space:]](-[A-Za-z]*i|--in-place)'
+    LEASH_ASSIGN_RX=$'^[[:space:]]*((export|local|declare|readonly|set)[[:space:]]+(-[A-Za-z]+[[:space:]]+)*)?\\$?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*='
+    LEASH_INDIRECT_RX='^[[:space:]]*((while|until|do|then|else|[{(!])[[:space:]]*)*(xargs|eval|source|read|for|select|parallel|Invoke-Expression|iex|ForEach-Object)([[:space:]]|$)'
+    leash_allow_write() {
+        local s="$1" rest tok seg t indirect=0
+        local -a segs
+        [[ "$s" =~ $LEASH_ALLOW_RX ]] || return 1
+        rest="$s"
+        while [[ "$rest" =~ $LEASH_REDIR_RX ]]; do
+            tok="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"
+            [[ "$tok" =~ $LEASH_ALLOW_RX ]] && return 0
+        done
+        t="${s//&&/;}"; t="${t//||/;}"; t="${t//|/;}"; t="${t//&/;}"
+        IFS=';' read -r -a segs <<< "$t"
+        for seg in ${segs[@]+"${segs[@]}"}; do
+            [[ "$seg" =~ $LEASH_INDIRECT_RX ]] && indirect=1
+            [[ "$seg" =~ $LEASH_ALLOW_RX ]] || continue
+            [[ "$seg" =~ $LEASH_WRITE_RX ]] && return 0
+            [[ "$seg" =~ $LEASH_SED_RX && "$seg" =~ $LEASH_INPLACE_RX ]] && return 0
+            [[ "$seg" =~ $LEASH_ASSIGN_RX ]] && indirect=1
+        done
+        if [[ "$indirect" == "1" ]]; then
+            [[ "$s" =~ \> || "$s" =~ $LEASH_WRITE_RX ]] && return 0
+            [[ "$s" =~ $LEASH_SED_RX && "$s" =~ $LEASH_INPLACE_RX ]] && return 0
+        fi
+        return 1
+    }
+    leash_allow_write "$NCMD" && block "ID=32" ".icmg/leash-allow is user-only. Ask the user to edit it."
     [[ "$SCAN" =~ git[[:space:]]+(filter-branch|filter-repo) ]]            && block "ID=19" "git history-rewrite blocked."
 
 )BASH"
