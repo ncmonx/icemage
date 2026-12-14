@@ -128,6 +128,31 @@ TEST("hook templates #314: no template reads a known optional env var bare") {
     }
 }
 
+TEST("hook templates #314: no bash-4-only case expansion outside the version gate") {
+    // macOS /bin/bash is 3.2: ${X,,} / ${X^^} error there, leave X unset, and
+    // set -u then kills the hook with exit 1 (= allow). The leash keeps a
+    // single gated use inside lc_into; nothing else may use them.
+    const std::vector<std::pair<const char*, const char*>> all = {
+        {"HOOK_COMMON_SH", cli::HOOK_COMMON_SH}, {"GIT_LEASH_SH", cli::GIT_LEASH_SH},
+        {"BASH_REWRITE_SH", cli::BASH_REWRITE_SH}, {"PROMPT_RECALL_SH", cli::PROMPT_RECALL_SH},
+        {"ADVISOR_SH", cli::ADVISOR_SH}, {"CAP_OUTPUT_SH", cli::CAP_OUTPUT_SH},
+        {"ICMG_FIRST_SH", cli::ICMG_FIRST_SH}, {"RULE_ENFORCE_SH", cli::RULE_ENFORCE_SH},
+    };
+    for (const auto& [name, body] : all) {
+        std::istringstream in(body);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.find(",,}") == std::string::npos && line.find("^^}") == std::string::npos) continue;
+            size_t first = line.find_first_not_of(" \t");
+            if (first != std::string::npos && line[first] == '#') continue;  // comment
+            if (std::string(name) == "GIT_LEASH_SH" && line.find("printf -v \"$1\" '%s' \"${2,,}\"") != std::string::npos)
+                continue;  // the gated branch in lc_into
+            std::cerr << "  " << name << ": " << line << "\n";
+            ASSERT_TRUE(false);
+        }
+    }
+}
+
 TEST("hook templates #314: git-leash late rules fire with an empty environment") {
     const std::string bash = findBash();
     if (bash.empty()) return;  // no bash: nothing to run

@@ -62,7 +62,17 @@ block() {
 }
 NCMD=$(echo "$CMD" | tr -s '\t\n' '  ')
 # Lowercased copy for case-insensitive checks (PowerShell). Avoids forking grep -qi.
-NCMD_LC="${NCMD,,}"
+# macOS ships bash 3.2, which has no ${VAR,,}: it errors, leaves the var
+# unset, and the next read under set -u kills the guard with exit 1 = allow
+# (#314, caught by the macOS CI run). lc_into picks the spelling bash supports.
+lc_into() {
+    if (( ${BASH_VERSINFO[0]:-3} >= 4 )); then
+        printf -v "$1" '%s' "${2,,}"
+    else
+        printf -v "$1" '%s' "$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+    fi
+}
+lc_into NCMD_LC "$NCMD"
 
 # --- 2026-08-27 sweep: the leash was matching the command TEXT ---------------
 # scripts/audit-leash.sh probed it the way the redactor and always_confirm were
@@ -93,7 +103,7 @@ SCAN=$(printf '%s' "$NCMD" | awk '{
 while [[ "$SCAN" =~ (^|[[:space:]])git[[:space:]]+(-C[[:space:]]+[^[:space:]]+|-c[[:space:]]+[^[:space:]]+|--git-dir=[^[:space:]]+|--work-tree=[^[:space:]]+)[[:space:]]+ ]]; do
   SCAN="${SCAN/${BASH_REMATCH[2]} /}"
 done
-SCAN_LC="${SCAN,,}"
+lc_into SCAN_LC "$SCAN"
 # v1.20.3: bash =~ ERE (no external grep). `\s` -> [[:space:]], `\b` -> \> (POSIX
 # word boundary on most ERE engines; bash =~ accepts it on Linux/MSYS).
 if [[ "$TOOL" == "Bash" || "$TOOL" == "PowerShell" ]]; then

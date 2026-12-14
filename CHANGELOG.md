@@ -16,6 +16,10 @@ Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
   Every optional read in every template is now `${VAR:-}`, including
   `$ICMG_NO_AUTO_COMPACT` and `$APPDATA` in prompt-recall and the
   `${HOME:-$USERPROFILE}` fallbacks.
+- macOS: `/bin/bash` there is 3.2, which has no `${VAR,,}`. The leash
+  lowercased the command that way, so on a Mac the variable stayed unset and
+  `set -u` killed the hook (allow) on every call. It now lowercases with `tr`
+  on bash 3.
 - The leash gets the 2026-08-27 sweep: it matches on a copy of the command
   with quoted spans blanked and `git -C/-c/--git-dir` stripped. So
   `echo "git push origin main"` is no longer blocked, while
