@@ -183,6 +183,55 @@ TEST("hook templates #314: git-leash does not block a command that is only quote
     }
 }
 
+// ID=18 guards main/master of PUBLIC remotes only: a project often has a
+// private (and a develop) mirror whose main the agent pushes to as routine.
+// Default public set: origin, upstream, or a URL/path target. The user can
+// mark more remotes with `protect-main:<remote>` or lift one with
+// `push-main:<remote>` in <repo>/.icmg/leash-allow.
+TEST("hook templates: git-leash ID=18 blocks main only on public remotes") {
+    const std::string bash = findBash();
+    if (bash.empty()) return;
+    HookDir d("leash_main");
+    writeText(d.hooks / "icmg-git-leash.sh", cli::GIT_LEASH_SH);
+    for (const char* cmd : {"git push private main", "git push private HEAD:main",
+                            "git push -u develop main", "git push private feature-x"}) {
+        Run r = runHook(bash, d, "icmg-git-leash.sh", bashPayload(cmd));
+        if (r.exit_code != 0) std::cerr << "  blocked (exit " << r.exit_code << "): " << cmd << "\n" << r.err << "\n";
+        ASSERT_EQ(r.exit_code, 0);
+    }
+    for (const char* cmd : {"git push origin main", "git push upstream main",
+                            "git push upstream HEAD:master",
+                            "git push https://github.com/x/y.git HEAD:main",
+                            "git push git@github.com:x/y.git main", "git push ../mirror main"}) {
+        Run r = runHook(bash, d, "icmg-git-leash.sh", bashPayload(cmd));
+        if (r.exit_code != kBlocked) std::cerr << "  NOT blocked (exit " << r.exit_code << "): " << cmd << "\n" << r.err << "\n";
+        ASSERT_EQ(r.exit_code, kBlocked);
+    }
+}
+
+TEST("hook templates: git-leash ID=18 honors protect-main and push-main lines") {
+    const std::string bash = findBash();
+    if (bash.empty()) return;
+    HookDir d("leash_allow");
+    writeText(d.hooks / "icmg-git-leash.sh", cli::GIT_LEASH_SH);
+    auto g = core::safeExec({"git", "init", "-q", slash(d.root)}, false, kHookTimeoutMs);
+    if (g.exit_code != 0) return;  // no git on PATH: the allowlist cannot be located
+    writeText(d.root / ".icmg" / "leash-allow", "protect-main:develop\r\npush-main:upstream\n");
+    // The hook finds the repo via git; give the empty env a PATH that has it
+    // (Git for Windows keeps git in /cmd or /ucrt64/bin, not /usr/bin).
+    auto w = core::safeExec({bash, "-c", "dirname \"$(command -v git)\""}, false, kHookTimeoutMs);
+    std::string gitDir = w.out.substr(0, w.out.find_first_of("\r\n"));
+    if (w.exit_code != 0 || gitDir.empty()) return;
+    const std::string gitPath = "PATH=/usr/bin:/bin:" + gitDir;
+    struct Case { const char* cmd; int want; };
+    for (const Case& c : {Case{"git push develop main", kBlocked}, Case{"git push develop HEAD:main", kBlocked},
+                          Case{"git push upstream main", 0}, Case{"git push private main", 0}}) {
+        Run r = runHook(bash, d, "icmg-git-leash.sh", bashPayload(c.cmd), gitPath);
+        if (r.exit_code != c.want) std::cerr << "  exit " << r.exit_code << " want " << c.want << ": " << c.cmd << "\n" << r.err << "\n";
+        ASSERT_EQ(r.exit_code, c.want);
+    }
+}
+
 TEST("hook templates #314: every bash hook survives an empty environment") {
     const std::string bash = findBash();
     if (bash.empty()) return;

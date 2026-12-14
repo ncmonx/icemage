@@ -133,11 +133,18 @@ if [[ "$TOOL" == "Bash" || "$TOOL" == "PowerShell" ]]; then
     [[ "$SCAN" =~ git[[:space:]]+clean.*(-[a-zA-Z]*f[a-zA-Z]*|--force)([[:space:]]|$) ]] && block "ID=16" "git clean -f blocked. Deletes untracked files."
     [[ "$SCAN" =~ git[[:space:]]+branch.*(-D|--delete)([[:space:]]|$) ]] && block "ID=17" "git branch -D blocked. Confirm with user."
     # A refspec reaches main just as surely as naming it: push <remote> HEAD:main
-    # #311: ID=18 honors a per-repo allowlist the USER writes:
-    # <repo>/.icmg/leash-allow, one `push-main:<remote>` per line. The repo is
+    # ID=18 guards main/master of PUBLIC remotes only. A project often keeps a
+    # private (and a develop) mirror whose main is pushed to as routine, so
+    # those are not blocked. Public = a name in LEASH_PUBLIC_REMOTES, or a
+    # URL/path target (contains / : or @). Per-repo lines the USER writes in
+    # <repo>/.icmg/leash-allow (#311): `protect-main:<remote>` adds a remote,
+    # `push-main:<remote>` lifts one (wins over protect-main). The repo is
     # taken from a leading `cd <dir> &&` (else cwd). `[src:]main` refspecs count.
+    LEASH_PUBLIC_REMOTES='origin|upstream'
     if [[ "$SCAN" =~ ${PUSHF}[[:space:]]+([^[:space:]-][^[:space:]]*)[[:space:]]+([^[:space:]]*:)?(main|master)([[:space:]]|$) ]]; then
         _remote="${BASH_REMATCH[2]}"
+        _prot=0
+        [[ "$_remote" =~ ^(${LEASH_PUBLIC_REMOTES})$ || "$_remote" == *[/:@]* ]] && _prot=1
         _dir="."
         # The dir comes from NCMD: SCAN has blanked the quoted spans.
         if [[ "$NCMD" =~ ^[[:space:]]*cd[[:space:]]+\"([^\"]+)\" ]]; then _dir="${BASH_REMATCH[1]}"
@@ -149,9 +156,10 @@ if [[ "$TOOL" == "Bash" || "$TOOL" == "PowerShell" ]]; then
             while IFS= read -r _l || [[ -n "$_l" ]]; do
                 _l="${_l%$'\r'}"
                 [[ "$_l" == "push-main:$_remote" ]] && _ok=1
+                [[ "$_l" == "protect-main:$_remote" ]] && _prot=1
             done < "$_top/.icmg/leash-allow"
         fi
-        [[ "$_ok" == "1" ]] || block "ID=18" "Direct push to main/master blocked. Use PR workflow. (A repo that allows it: the user adds 'push-main:$_remote' to <repo>/.icmg/leash-allow.)"
+        [[ "$_prot" == "1" && "$_ok" != "1" ]] && block "ID=18" "Direct push to main/master of public remote '$_remote' blocked. Use PR workflow. (The user can allow it with 'push-main:$_remote' in <repo>/.icmg/leash-allow.)"
     fi
     # #311: only the user grants leash exceptions. Matched on NCMD, not SCAN:
     # a quoted target ("> '.icmg/leash-allow'") must not hide the write.
