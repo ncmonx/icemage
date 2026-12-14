@@ -9,6 +9,8 @@
 // Everything here is pure/deterministic except isToolPresent (a filesystem
 // probe) and writeRouting (writes one file). Header-only for easy unit testing.
 
+#include "agents_block.hpp"
+
 #include <string>
 #include <vector>
 #include <filesystem>
@@ -37,7 +39,7 @@ struct ToolTarget {
 // "<!-- icmg:start -->" AGENTS.md block so the two never fight.
 inline constexpr const char* kWiringBlockStart = "<!-- icmg-wiring:start -->";
 inline constexpr const char* kWiringBlockEnd   = "<!-- icmg-wiring:end -->";
-inline constexpr const char* kInitBlockStart   = "<!-- icmg:start -->";
+inline constexpr const char* kInitBlockStart   = kRoutingBlockStart;
 
 // The host CLIs icmg can wire, with their per-tool config location.
 // Audited 2026-10-26 against each host's docs: Gemini CLI reads GEMINI.md

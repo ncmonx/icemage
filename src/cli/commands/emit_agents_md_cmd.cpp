@@ -6,8 +6,9 @@
 // Feature #2 (DO FIRST) from docs/plans/2026-07-04-feature-research-2026-landscape.md.
 // Merge semantics are pure + unit-tested in src/cli/emit_agents_md.hpp.
 //
-// Idempotent: the icmg block lives between HTML-comment markers; re-running
-// replaces only that span and never clobbers hand-written user content.
+// Idempotent and edit-safe (2026-12-14): the block is refreshed with init's
+// keep-user-edit rules (agents_block.hpp), and init's fuller routing block is
+// never replaced by this smaller one.
 
 #include "../base_command.hpp"
 #include "../../core/registry.hpp"
@@ -30,53 +31,56 @@ public:
 
     void usage() const override {
         std::cout << "Usage: icmg emit-agents-md [--path <file>] [--check] [--stdout]\n"
+                  << "                           [" << kOverwriteHooksFlag << "] [" << kKeepHooksFlag << "]\n"
                   << "  Write/sync the icmg routing block into AGENTS.md (default: ./AGENTS.md).\n"
-                  << "  --path <file>  target file (default AGENTS.md)\n"
-                  << "  --check        exit 1 if the file is out of sync (no write); CI gate\n"
-                  << "  --stdout       print merged result to stdout, do not write\n";
+                  << "  A block you edited is kept; the refreshed file goes to <file>"
+                  << kHookNewSuffix << ".\n"
+                  << "  If `icmg init`'s routing block is already there, nothing is changed.\n"
+                  << "  --path <file>        target file (default AGENTS.md)\n"
+                  << "  --check              exit 1 if the file is out of sync (no write); CI gate\n"
+                  << "  --stdout             print merged result to stdout, do not write\n"
+                  << "  " << kOverwriteHooksFlag << "    replace an edited block (old file backed up)\n"
+                  << "  " << kKeepHooksFlag << "         keep a block icmg has no record of\n";
     }
 
     int run(const std::vector<std::string>& args) override {
         if (hasFlag(args, "--help")) { usage(); return 0; }
         namespace fs = std::filesystem;
 
-        std::string path = flagValue(args, "--path", "AGENTS.md");
-        bool check   = hasFlag(args, "--check");
-        bool toStdout = hasFlag(args, "--stdout");
+        const fs::path path = flagValue(args, "--path", kAgentsMdFile);
+        const bool check    = hasFlag(args, "--check");
+        const bool toStdout = hasFlag(args, "--stdout");
+        AgentsSyncOptions opt;
+        opt.overwrite = hasFlag(args, kOverwriteHooksFlag);
+        opt.keep_unrecorded = hasFlag(args, kKeepHooksFlag);
+        const std::string shown = path.generic_string();
 
-        std::string existing;
-        if (fs::exists(path)) {
-            std::ifstream in(path, std::ios::binary);
-            std::ostringstream ss; ss << in.rdbuf();
-            existing = ss.str();
+        const auto blocks = emitAgentsBlocks();
+        const AgentsPlan plan = planAgentsFile(path, blocks, opt);
+        if (initOwnsRoutingBlock(plan.original)) {
+            if (toStdout) { std::cout << plan.original; return 0; }
+            std::cout << "emit-agents-md: " << shown
+                      << " has `icmg init`'s routing block; nothing to do\n";
+            return 0;
         }
-
-        const std::string merged = syncAgentsMd(existing, icmgRoutingBlock());
-
-        if (toStdout) { std::cout << merged; return 0; }
+        if (toStdout) { std::cout << plan.text; return 0; }
 
         if (check) {
-            if (merged != existing) {
-                std::cerr << "emit-agents-md: " << path
+            if (plan.text != plan.original) {
+                std::cerr << "emit-agents-md: " << shown
                           << " is OUT OF SYNC (run `icmg emit-agents-md` to fix)\n";
                 return 1;
             }
-            std::cout << "emit-agents-md: " << path << " is in sync\n";
+            std::cout << "emit-agents-md: " << shown
+                      << (plan.kept ? " routing block edited locally (kept)\n" : " is in sync\n");
             return 0;
         }
 
-        if (merged == existing) {
-            std::cout << "emit-agents-md: " << path << " already in sync (no change)\n";
+        if (plan.text == plan.original && !plan.kept) {
+            std::cout << "emit-agents-md: " << shown << " already in sync (no change)\n";
             return 0;
         }
-
-        std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        if (!out) {
-            std::cerr << "emit-agents-md: cannot write " << path << "\n";
-            return 1;
-        }
-        out << merged;
-        std::cout << "emit-agents-md: synced icmg routing block -> " << path << "\n";
+        syncAgentsFile(path, blocks, opt);
         return 0;
     }
 };

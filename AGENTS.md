@@ -49,7 +49,6 @@
 ## icmg routing (auto-inserted by `icmg init`)
 > node: `plan-icmg-routing-auto-inserted-by-icmg-init` — `icmg knowledge get plan-icmg-routing-auto-inserted-by-icmg-init`
 
-
 <!-- icmg:start -->
 ## icmg routing (auto-inserted by `icmg init`)
 
@@ -199,50 +198,6 @@ Recall by prefix: `icmg recall "plan:auth"` or `icmg pack "<task>"` (auto BFS+BM
 Full reference: run `icmg --help` or see https://github.com/ncmonx/icemage
 <!-- icmg:end -->
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 ---
 
 ## Git Remote Rules (ABSOLUTE — never override)
@@ -367,44 +322,4 @@ git push private restore/private-main:main --force
 | `icmg sayless [on/off/status]` | Toggle sayless mode |
 | `icmg chat` | Interactive REPL |
 <!-- icmg:commands:end -->
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 

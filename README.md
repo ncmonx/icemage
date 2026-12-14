@@ -86,6 +86,7 @@ The AI keeps its full intelligence. Your wallet keeps more of its money.
 
 ## ✨ What's new
 
+- **v2.34.8** — **`emit-agents-md` keeps your edits too.** It shares init's AGENTS.md block rules: edited blocks are kept, and init's full routing table is never swapped for the short one.
 - **v2.34.7** — **`icmg init` / `update` keep your AGENTS.md edits.** The routing and command blocks follow the hook rules: edited blocks are kept (refresh lands in `AGENTS.md.icmg-new`), pristine ones upgrade, and refreshes stop adding blank lines.
 - **v2.34.6** — **Leash allowlist guard stops crying wolf.** It blocks writes to the user-only allowlist (redirects, writers, variables, xargs, read loops, globs) instead of any command that merely mentions the file, such as a PR body.
 - **v2.34.5** — **Git leash guards main on public remotes only.** Pushing main to a private or develop mirror now passes; `origin`, `upstream` and URL targets stay blocked, and a `protect-main:<remote>` line in the user-written leash allowlist guards more. CI keeps a ccache cache (warm Linux ~3.5 min, macOS ~7 min).
