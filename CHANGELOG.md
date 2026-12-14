@@ -4,6 +4,25 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.8
+
+**`icmg emit-agents-md` follows the same keep-your-edits rules as `icmg init`.**
+
+- emit-agents-md had its own writer for the `<!-- icmg:start -->` block. It
+  replaced the block on every run, so it dropped rows a user added and, on a
+  project set up by `icmg init`, swapped init's full routing table for its
+  shorter one (and init swapped it back on the next upgrade).
+- Both commands now share `src/cli/agents_block.*`: an edited block is kept
+  (refresh lands in `AGENTS.md.icmg-new`), a pristine one upgrades, and
+  `--overwrite-hooks` / `--keep-hooks` work for emit-agents-md too. When
+  init's routing block is present, emit-agents-md leaves it alone and
+  `--check` passes.
+- The routing markers are defined once (`agents_block.hpp`); `tool_wiring`
+  and emit-agents-md reuse them.
+- AGENTS.md of this repo: removed 85 blank lines left by older refreshes.
+- Tests: emit-agents-md suite rewritten for the shared planner (7), plus a
+  14-step end-to-end run.
+
 ## v2.34.7
 
 **`icmg init` / `icmg update` keep your edits to the AGENTS.md blocks.**

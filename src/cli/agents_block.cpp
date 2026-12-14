@@ -11,8 +11,17 @@ namespace icmg::cli {
 
 namespace fs = std::filesystem;
 
-std::string agentsBlockKey(const std::string& marker_start) {
-    return std::string(kAgentsMdFile) + "#" + marker_start;
+std::string agentsBlockKey(const std::string& marker_start, const std::string& file_name) {
+    return file_name + "#" + marker_start;
+}
+
+std::string markedBlockBody(const std::string& text, const std::string& start,
+                            const std::string& end) {
+    const auto a = text.find(start);
+    if (a == std::string::npos) return "";
+    const auto b = text.find(end, a + start.size());
+    if (b == std::string::npos) return "";
+    return text.substr(a + start.size(), b - a - start.size());
 }
 
 BlockRefresh refreshMarkedBlock(const std::string& existing,
@@ -53,6 +62,34 @@ BlockRefresh refreshMarkedBlock(const std::string& existing,
     return r;
 }
 
+AgentsPlan planAgentsBlocks(const std::string& original, const std::string& file_name,
+                            const std::vector<MarkedBlock>& blocks,
+                            std::map<std::string, std::string> manifest,
+                            bool overwrite, bool keep_unrecorded) {
+    AgentsPlan p;
+    p.original = p.text = p.candidate = original;
+    for (const auto& blk : blocks) {
+        const std::string key = agentsBlockKey(blk.start, file_name);
+        auto rec = manifest.find(key);
+        const std::string recorded = rec == manifest.end() ? "" : rec->second;
+        auto r = refreshMarkedBlock(p.text, blk.start, blk.end, blk.tmpl, recorded,
+                                    overwrite, keep_unrecorded);
+        p.candidate = refreshMarkedBlock(p.candidate, blk.start, blk.end, blk.tmpl, "",
+                                         true, false).text;
+        if (r.malformed) { p.malformed_blocks.push_back(blk.start); continue; }
+        if (r.action == HookAction::KeepUser) {
+            p.kept = true;
+            p.kept_blocks.push_back(blk.start);
+            continue;
+        }
+        if (r.action == HookAction::BackupAndWrite) p.backup = true;
+        p.text = r.text;
+        manifest[key] = hookHash(blk.tmpl);
+    }
+    p.manifest = std::move(manifest);
+    return p;
+}
+
 namespace {
 
 std::string slurp(const fs::path& p) {
@@ -62,96 +99,89 @@ std::string slurp(const fs::path& p) {
     return ss.str();
 }
 
-bool gitTracked(const fs::path& root, const char* name) {
-    auto gr = core::safeExec({"git", "-C", root.string(), "ls-files", "--", name}, false, 5000);
+bool gitTracked(const fs::path& file) {
+    const std::string name = file.filename().string();
+    fs::path dir = file.parent_path();
+    if (dir.empty()) dir = ".";
+    auto gr = core::safeExec({"git", "-C", dir.string(), "ls-files", "--", name}, false, 5000);
     return gr.exit_code == 0 && parseGitLsFiles(gr.out).count(name) > 0;
+}
+
+fs::path claudeDirFor(const fs::path& file) {
+    fs::path dir = file.parent_path();
+    if (dir.empty()) dir = ".";
+    return dir / ".claude";
 }
 
 }  // namespace
 
-int syncAgentsBlocks(const fs::path& root, const std::vector<MarkedBlock>& blocks,
-                     const AgentsSyncOptions& opt) {
-    const fs::path ap = root / kAgentsMdFile;
-    const fs::path side = fs::path(ap.string() + kHookNewSuffix);
-    const fs::path claude = root / ".claude";
+AgentsPlan planAgentsFile(const fs::path& file, const std::vector<MarkedBlock>& blocks,
+                          const AgentsSyncOptions& opt) {
     std::error_code ec;
-    const bool exists = fs::exists(ap, ec);
-    const std::string original = exists ? slurp(ap) : std::string();
-    const bool keep_unrecorded =
-        opt.keep_unrecorded || (exists && gitTracked(root, kAgentsMdFile));
-    auto manifest = loadHookManifest(claude);
+    const bool exists = fs::exists(file, ec);
+    const std::string original = exists ? slurp(file) : std::string();
+    const bool keep_unrecorded = opt.keep_unrecorded || (exists && gitTracked(file));
+    return planAgentsBlocks(original, file.filename().string(), blocks,
+                            loadHookManifest(claudeDirFor(file)), opt.overwrite,
+                            keep_unrecorded);
+}
 
-    std::string text = original;       // what we write
-    std::string candidate = original;  // fully refreshed file, for .icmg-new
-    bool kept = false, backup = false;
-    for (const auto& blk : blocks) {
-        const std::string key = agentsBlockKey(blk.start);
-        auto rec = manifest.find(key);
-        const std::string recorded = rec == manifest.end() ? "" : rec->second;
-        auto r = refreshMarkedBlock(text, blk.start, blk.end, blk.tmpl, recorded,
-                                    opt.overwrite, keep_unrecorded);
-        candidate = refreshMarkedBlock(candidate, blk.start, blk.end, blk.tmpl, "",
-                                       true, false).text;
-        if (r.malformed) {
-            if (!opt.quiet)
-                std::cerr << "  ! " << kAgentsMdFile << ": " << blk.end
-                          << " missing after " << blk.start << "; block left alone\n";
-            continue;
-        }
-        switch (r.action) {
-        case HookAction::KeepUser:
-            kept = true;
-            if (!opt.quiet)
-                std::cout << "  ~ " << kAgentsMdFile << " " << blk.start
-                          << " kept (edited locally)\n";
-            continue;
-        case HookAction::BackupAndWrite:
-            backup = true;
-            break;
-        default:
-            break;
-        }
-        text = r.text;
-        manifest[key] = hookHash(blk.tmpl);
+int syncAgentsFile(const fs::path& file, const std::vector<MarkedBlock>& blocks,
+                   const AgentsSyncOptions& opt) {
+    const AgentsPlan p = planAgentsFile(file, blocks, opt);
+    const std::string name = file.filename().string();
+    const fs::path side = fs::path(file.string() + kHookNewSuffix);
+    const fs::path claude = claudeDirFor(file);
+    std::error_code ec;
+    const bool has_claude = fs::is_directory(claude, ec);
+
+    if (!opt.quiet) {
+        for (const auto& m : p.malformed_blocks)
+            std::cerr << "  ! " << name << ": end marker missing after " << m
+                      << "; block left alone\n";
+        for (const auto& m : p.kept_blocks)
+            std::cout << "  ~ " << name << " " << m << " kept (edited locally)\n";
     }
-
     std::string err;
-    int wrote = 0;
-    if (backup) {
-        const fs::path bak = fs::is_directory(claude, ec)
-            ? claude / kHookBackupDir / kAgentsMdFile
-            : fs::path(ap.string() + kAgentsBackupSuffix);
+    if (p.backup) {
+        const fs::path bak = has_claude ? claude / kHookBackupDir / name
+                                        : fs::path(file.string() + kAgentsBackupSuffix);
         fs::create_directories(bak.parent_path(), ec);
-        if (!core::writeFileAtomic(bak, original, &err)) {
-            std::cerr << "  ! cannot back up " << kAgentsMdFile << " (" << err
-                      << "); left untouched\n";
+        if (!core::writeFileAtomic(bak, p.original, &err)) {
+            std::cerr << "  ! cannot back up " << name << " (" << err << "); left untouched\n";
             return 0;
         }
         if (!opt.quiet)
-            std::cout << "  ! " << kAgentsMdFile
+            std::cout << "  ! " << name
                       << " block differed from the icmg template; previous copy saved to "
                       << bak.generic_string() << "\n";
     }
-    if (text != original) {
-        if (!core::writeFileAtomic(ap, text, &err)) {
-            std::cerr << "  ! cannot write " << kAgentsMdFile << ": " << err << "\n";
+    int wrote = 0;
+    if (p.text != p.original) {
+        if (!core::writeFileAtomic(file, p.text, &err)) {
+            std::cerr << "  ! cannot write " << name << ": " << err << "\n";
             return 0;
         }
         wrote = 1;
-        if (!opt.quiet) std::cout << "  + " << kAgentsMdFile << " (icmg blocks refreshed)\n";
+        if (!opt.quiet) std::cout << "  + " << name << " (icmg blocks refreshed)\n";
     } else if (!opt.quiet) {
-        std::cout << "  = " << kAgentsMdFile << " (up to date)\n";
+        std::cout << "  = " << name << " (up to date)\n";
     }
-    if (kept) {
-        if (core::writeFileAtomic(side, candidate, &err) && !opt.quiet)
-            std::cout << "    new template -> " << kAgentsMdFile << kHookNewSuffix
-                      << " (" << kOverwriteHooksFlag << " to replace)\n";
+    if (p.kept && p.candidate != p.text) {
+        if (core::writeFileAtomic(side, p.candidate, &err) && !opt.quiet)
+            std::cout << "    new template -> " << name << kHookNewSuffix << " ("
+                      << kOverwriteHooksFlag << " to replace)\n";
     } else {
         fs::remove(side, ec);
     }
-    if (fs::is_directory(claude, ec) && !saveHookManifest(claude, manifest))
+    if (has_claude && !saveHookManifest(claude, p.manifest))
         std::cerr << "  ! cannot write .claude/" << kHookManifestName << "\n";
     return wrote;
+}
+
+int syncAgentsBlocks(const fs::path& root, const std::vector<MarkedBlock>& blocks,
+                     const AgentsSyncOptions& opt) {
+    return syncAgentsFile(root / kAgentsMdFile, blocks, opt);
 }
 
 }  // namespace icmg::cli
