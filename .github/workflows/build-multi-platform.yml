@@ -43,8 +43,36 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build build-essential zlib1g-dev \
-            libssl-dev \
+            libssl-dev ccache \
             libvulkan-dev glslc spirv-headers spirv-tools
+
+      # Linux build was ~20 min of a ~22 min job, every run compiled from zero
+      # (~11 min icmg_lib, ~5.5 min llama/ggml/tree-sitter, ~4 min tests).
+      # CMakeLists.txt already routes every target (vendored ones too) through
+      # ccache when it is on PATH; this keeps its cache between runs. ccache
+      # keys on the preprocessed source + compiler + flags, so a hit is the
+      # same object a fresh compile would give. Restore order: this commit,
+      # then the newest cache of this branch/PR, then main's (PRs and tags can
+      # read main's cache; main never reads a PR's).
+      - name: ccache (Linux)
+        if: startsWith(matrix.runner, 'ubuntu')
+        run: |
+          echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=2G" >> "$GITHUB_ENV"
+
+      - name: Restore ccache (Linux)
+        if: startsWith(matrix.runner, 'ubuntu')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ccache-${{ matrix.os }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ matrix.os }}-
+
+      - name: Reset ccache stats (Linux)
+        if: startsWith(matrix.runner, 'ubuntu')
+        run: ccache -z
 
       - name: Install deps (macOS)
         if: startsWith(matrix.runner, 'macos')
@@ -118,6 +146,10 @@ jobs:
       - name: Build (Linux/macOS)
         if: ${{ !startsWith(matrix.runner, 'windows') }}
         run: cmake --build build --target icmg icmg_test --parallel
+
+      - name: ccache stats (Linux)
+        if: startsWith(matrix.runner, 'ubuntu')
+        run: ccache -s
 
       # ---- test -------------------------------------------------------------
 
