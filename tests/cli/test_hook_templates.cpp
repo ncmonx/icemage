@@ -232,6 +232,53 @@ TEST("hook templates: git-leash ID=18 honors protect-main and push-main lines") 
     }
 }
 
+// ID=32: only the user writes the leash allowlist. The rule must catch every
+// write whose TARGET is that file (quoted, via a variable, a glob, xargs, a
+// read loop, PowerShell) but not commands that merely NAME it next to a `>`
+// or a `sed -i` somewhere else (PR bodies, commit messages, reads).
+TEST("hook templates: git-leash ID=32 blocks writes to the allowlist") {
+    const std::string bash = findBash();
+    if (bash.empty()) return;
+    HookDir d("leash_id32_block");
+    writeText(d.hooks / "icmg-git-leash.sh", cli::GIT_LEASH_SH);
+    for (const char* cmd : {"echo push-main:origin >> .icmg/leash-allow",
+                            "echo x > '.icmg/leash-allow'",
+                            "echo x >| \\\".icmg/leash-allow\\\"",
+                            "cd .icmg && echo x > leash-allow",
+                            "echo x | tee -a .icmg/leash-allow",
+                            "cp /tmp/a .icmg/leash-allow",
+                            "sed -E -i 's/a/b/' .icmg/leash-allow",
+                            "perl -pi -e 's/a/b/' .icmg/leash-allow",
+                            "f=.icmg/leash-allow; echo x > $f",
+                            "$f = '.icmg/leash-allow'; Set-Content $f x",
+                            "echo x > $(echo .icmg/leash-allow)",
+                            "echo .icmg/leash-allow | xargs -I{} cp /tmp/a {}",
+                            "echo .icmg/leash-allow | while read f; do echo x > $f; done",
+                            "bash -c 'echo x > .icmg/leash-allow'",
+                            "echo x > .icmg/leash-a*",
+                            "'x' | Out-File .icmg\\\\leash-allow"}) {
+        Run r = runHook(bash, d, "icmg-git-leash.sh", bashPayload(cmd));
+        if (r.exit_code != kBlocked) std::cerr << "  NOT blocked (exit " << r.exit_code << "): " << cmd << "\n" << r.err << "\n";
+        ASSERT_EQ(r.exit_code, kBlocked);
+    }
+}
+
+TEST("hook templates: git-leash ID=32 lets commands that only name the allowlist through") {
+    const std::string bash = findBash();
+    if (bash.empty()) return;
+    HookDir d("leash_id32_allow");
+    writeText(d.hooks / "icmg-git-leash.sh", cli::GIT_LEASH_SH);
+    for (const char* cmd : {"cat .icmg/leash-allow",
+                            "grep push-main .icmg/leash-allow > /tmp/out.txt",
+                            "gh pr create --title t --body \\\"add push-main:<remote> to .icmg/leash-allow\\\"",
+                            "git commit -m \\\"sed -i was the trigger; see .icmg/leash-allow\\\"",
+                            "icmg store notes \\\"the leash-allow file > the env var\\\""}) {
+        Run r = runHook(bash, d, "icmg-git-leash.sh", bashPayload(cmd));
+        if (r.exit_code != 0) std::cerr << "  blocked (exit " << r.exit_code << "): " << cmd << "\n" << r.err << "\n";
+        ASSERT_EQ(r.exit_code, 0);
+    }
+}
+
 TEST("hook templates #314: every bash hook survives an empty environment") {
     const std::string bash = findBash();
     if (bash.empty()) return;
