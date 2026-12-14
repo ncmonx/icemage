@@ -11,10 +11,13 @@
 #include "../test_main.hpp"
 #include "../../src/cli/hook_preserve.hpp"
 #include "../../src/core/inject_dedup.hpp"
+#include "../../src/cli/agents_block.hpp"
 
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
 using icmg::cli::HookAction;
@@ -144,6 +147,109 @@ TEST("hook_preserve: corrupt or missing manifest loads empty") {
     { std::ofstream(dir / icmg::cli::kHookManifestName) << "{not json"; }
     ASSERT_EQ((int)icmg::cli::loadHookManifest(dir).size(), 0);
     fs::remove_all(dir, ec);
+}
+
+// ---------------------------------------------------------------------------
+// AGENTS.md marked blocks (2026-12-14): `init --install-hooks --keep-hooks`
+// replaced the whole <!-- icmg:start --> block, dropping 12 rows a user had
+// added to the routing table, and grew one blank line after each block per
+// run. The block now follows the same keep-user-edit rules as hook files.
+// ---------------------------------------------------------------------------
+using icmg::cli::refreshMarkedBlock;
+
+namespace {
+const std::string kS = "<!-- x:start -->";
+const std::string kE = "<!-- x:end -->";
+const std::string kTmpl = "<!-- x:start -->\nNEW\n<!-- x:end -->\n";
+const std::string kOld  = "<!-- x:start -->\nOLD\n<!-- x:end -->\n";
+const std::string kUser = "<!-- x:start -->\nOLD\nmy row\n<!-- x:end -->\n";
+}  // namespace
+
+TEST("agents block: absent -> appended once, with a blank-line separator") {
+    auto r = refreshMarkedBlock("# Top\n", kS, kE, kTmpl, "", false, false);
+    ASSERT_TRUE(r.action == HookAction::Create);
+    ASSERT_EQ(r.text, "# Top\n\n" + kTmpl);
+}
+
+TEST("agents block: identical block is Unchanged and adds no blank line") {
+    std::string f = "A\n" + kTmpl + "\nB\n";
+    auto r = refreshMarkedBlock(f, kS, kE, kTmpl, "", false, false);
+    ASSERT_TRUE(r.action == HookAction::Unchanged);
+    ASSERT_EQ(r.text, f);
+}
+
+TEST("agents block: pristine older block upgrades without growing blank lines") {
+    std::string f = "A\n" + kOld + "\nB\n";
+    auto r = refreshMarkedBlock(f, kS, kE, kTmpl, hookHash(kOld), false, false);
+    ASSERT_TRUE(r.action == HookAction::Upgrade);
+    ASSERT_EQ(r.text, "A\n" + kTmpl + "\nB\n");
+    auto again = refreshMarkedBlock(r.text, kS, kE, kTmpl, hookHash(kTmpl), false, false);
+    ASSERT_EQ(again.text, r.text);
+}
+
+TEST("agents block: user-edited block (recorded hash differs) is kept") {
+    std::string f = "A\n" + kUser + "B\n";
+    auto r = refreshMarkedBlock(f, kS, kE, kTmpl, hookHash(kOld), false, false);
+    ASSERT_TRUE(r.action == HookAction::KeepUser);
+    ASSERT_EQ(r.text, f);
+}
+
+TEST("agents block: unrecorded edit kept when tracked/--keep-hooks, replaced otherwise") {
+    std::string f = "A\n" + kUser + "B\n";
+    auto keep = refreshMarkedBlock(f, kS, kE, kTmpl, "", false, true);
+    ASSERT_TRUE(keep.action == HookAction::KeepUser);
+    ASSERT_EQ(keep.text, f);
+    auto repl = refreshMarkedBlock(f, kS, kE, kTmpl, "", false, false);
+    ASSERT_TRUE(repl.action == HookAction::BackupAndWrite);
+    ASSERT_EQ(repl.text, "A\n" + kTmpl + "B\n");
+    auto ow = refreshMarkedBlock(f, kS, kE, kTmpl, hookHash(kOld), true, true);
+    ASSERT_TRUE(ow.action == HookAction::BackupAndWrite);
+}
+
+TEST("agents block: CRLF file and block at EOF without newline are not user edits") {
+    std::string crlf = "A\r\n<!-- x:start -->\r\nNEW\r\n<!-- x:end -->\r\nB\r\n";
+    ASSERT_TRUE(refreshMarkedBlock(crlf, kS, kE, kTmpl, "", false, false).action
+                == HookAction::Unchanged);
+    std::string eof = "A\n<!-- x:start -->\nNEW\n<!-- x:end -->";
+    ASSERT_TRUE(refreshMarkedBlock(eof, kS, kE, kTmpl, "", false, false).action
+                == HookAction::Unchanged);
+}
+
+TEST("agents block: end marker before start is left alone") {
+    std::string f = "<!-- x:end -->\n<!-- x:start -->\nNEW\n";
+    auto r = refreshMarkedBlock(f, kS, kE, kTmpl, "", true, false);
+    ASSERT_TRUE(r.malformed);
+    ASSERT_EQ(r.text, f);
+}
+
+TEST("agents block: syncAgentsBlocks keeps an edit, drops .icmg-new, records hashes") {
+    fs::path root = fs::temp_directory_path() / "icmg_agents_block_sync";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / ".claude");
+    const std::vector<icmg::cli::MarkedBlock> blocks = {{kS, kE, kTmpl.c_str()}};
+    auto slurp = [](const fs::path& p) {
+        std::ifstream in(p, std::ios::binary); std::stringstream s; s << in.rdbuf(); return s.str();
+    };
+    // 1st run: creates the file + records the hash.
+    icmg::cli::AgentsSyncOptions opt;
+    icmg::cli::syncAgentsBlocks(root, blocks, opt);
+    ASSERT_EQ(slurp(root / "AGENTS.md"), kTmpl);
+    auto m = icmg::cli::loadHookManifest(root / ".claude");
+    ASSERT_EQ(m[icmg::cli::agentsBlockKey(kS)], hookHash(kTmpl));
+    // User edits the block; a newer template arrives -> edit kept, new beside it.
+    { std::ofstream(root / "AGENTS.md", std::ios::binary) << "<!-- x:start -->\nNEW\nmine\n<!-- x:end -->\n"; }
+    const std::string newer = "<!-- x:start -->\nNEWER\n<!-- x:end -->\n";
+    const std::vector<icmg::cli::MarkedBlock> blocks2 = {{kS, kE, newer.c_str()}};
+    icmg::cli::syncAgentsBlocks(root, blocks2, opt);
+    ASSERT_EQ(slurp(root / "AGENTS.md"), "<!-- x:start -->\nNEW\nmine\n<!-- x:end -->\n");
+    ASSERT_EQ(slurp(root / ("AGENTS.md" + std::string(icmg::cli::kHookNewSuffix))), newer);
+    // User reverts to pristine -> next run upgrades and removes the .icmg-new.
+    { std::ofstream(root / "AGENTS.md", std::ios::binary) << kTmpl; }
+    icmg::cli::syncAgentsBlocks(root, blocks2, opt);
+    ASSERT_EQ(slurp(root / "AGENTS.md"), newer);
+    ASSERT_TRUE(!fs::exists(root / ("AGENTS.md" + std::string(icmg::cli::kHookNewSuffix))));
+    fs::remove_all(root, ec);
 }
 
 #ifndef ICMG_MONO_TEST

@@ -4,6 +4,26 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.7
+
+**`icmg init` / `icmg update` keep your edits to the AGENTS.md blocks.**
+
+- Refreshing hooks rewrote the whole `<!-- icmg:start -->` and
+  `<!-- icmg:commands:start -->` blocks of AGENTS.md, even with
+  `--keep-hooks`, so rows a user added to the routing table were dropped
+  silently. Each run also left one more blank line after each block.
+- The blocks now follow the hook-file rules (#281, #309): a block equal to the
+  template is not touched; a pristine older block is upgraded; an edited
+  block (or an unrecorded one in a git-tracked AGENTS.md, or with
+  `--keep-hooks`) is kept, and the refreshed file is written beside it as
+  `AGENTS.md.icmg-new`. `--overwrite-hooks` replaces it after saving the old
+  file to `.claude/.icmg-hook-backup/AGENTS.md`. Block hashes are recorded in
+  `.claude/.icmg-hook-manifest.json`.
+- A refresh replaces the end marker's line break too, so it no longer grows
+  blank lines.
+- Tests: 8 new (decision table, CRLF, block at EOF, malformed markers, and a
+  file-level keep/upgrade/`.icmg-new` round trip).
+
 ## v2.34.6
 
 **Git leash: the allowlist guard (ID=32) blocks writes to the file, not mentions of it.**

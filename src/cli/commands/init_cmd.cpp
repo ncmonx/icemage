@@ -34,6 +34,7 @@
 #include "../sayless_migrate.hpp"
 #include "../init_imports.hpp"     // #279: import chain, --no-import / --slim
 #include "../hook_preserve.hpp"    // #281: refresh keeps user-edited hooks
+#include "../agents_block.hpp"     // AGENTS.md blocks keep user edits
 #include "../hook_templates_pretool.hpp"   // #314: hook templates live in their own headers
 #include "../hook_templates_leash.hpp"
 #include "../hook_templates_session.hpp"
@@ -1793,48 +1794,16 @@ private:
         return 1;
     }
 
-    // Inject or replace a marker-delimited block in AGENTS.md.
-    // Returns 1 if file was written, 0 if nothing changed.
-    int injectBlock(const fs::path& ap,
-                    const std::string& marker_start,
-                    const std::string& marker_end,
-                    const char* block_content,
-                    const std::string& label_update,
-                    const std::string& label_append) {
-        std::string existing;
-        if (fs::exists(ap)) {
-            std::ifstream f(ap); std::ostringstream s; s << f.rdbuf(); existing = s.str();
-        }
-        if (existing.find(marker_start) != std::string::npos) {
-            auto a = existing.find(marker_start);
-            auto b = existing.find(marker_end);
-            if (b == std::string::npos || b < a) return 0;
-            std::string before = existing.substr(0, a);
-            std::string after  = existing.substr(b + marker_end.size());
-            std::ofstream f(ap);
-            f << before << block_content << after;
-            std::cout << "  + AGENTS.md (" << label_update << ")\n";
-            return 1;
-        }
-        std::ofstream f(ap, std::ios::app);
-        if (!existing.empty() && existing.back() != '\n') f << "\n";
-        f << "\n" << block_content;
-        std::cout << "  + AGENTS.md (" << label_append << ")\n";
-        return 1;
-    }
-
-    int installAgents(const fs::path& root, bool force) {
-        fs::path ap = root / "AGENTS.md";
-        int n = 0;
-        n += injectBlock(ap,
-                         "<!-- icmg:start -->", "<!-- icmg:end -->",
-                         AGENTS_BLOCK,
-                         "icmg block updated", "icmg block appended");
-        n += injectBlock(ap,
-                         "<!-- icmg:commands:start -->", "<!-- icmg:commands:end -->",
-                         COMMANDS_BLOCK,
-                         "commands block updated", "commands block appended");
-        return n > 0 ? 1 : 0;
+    // AGENTS.md blocks: refreshed like hooks, so user edits inside a block
+    // survive and a refresh never grows blank lines (see agents_block.hpp).
+    int installAgents(const fs::path& root, bool /*force*/) {
+        AgentsSyncOptions opt;
+        opt.overwrite = overwrite_hooks_;
+        opt.keep_unrecorded = keep_hooks_;
+        return syncAgentsBlocks(root, {
+            {kRoutingBlockStart,  kRoutingBlockEnd,  AGENTS_BLOCK},
+            {kCommandsBlockStart, kCommandsBlockEnd, COMMANDS_BLOCK},
+        }, opt);
     }
 
     // Writes one hook file. #281: a hook the user edited since icmg last wrote
