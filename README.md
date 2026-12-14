@@ -86,6 +86,7 @@ The AI keeps its full intelligence. Your wallet keeps more of its money.
 
 ## ✨ What's new
 
+- **v2.34.4** — **Hook templates fail closed again.** The git-leash template no longer dies on an unset optional env var (which let rm -rf and curl|bash through); `icmg init` now writes the hardened hooks with a shared zero-spawn `_common.sh`, and a test runs every hook template under an empty environment.
 - **v2.34.3** — **Fixes for agent hosts.** The ritual Stop gate clears when one session records under two ids; `icmg update --apply` keeps hooks you edited (new template goes to `<file>.icmg-new`); the ICMG-FIRST hook line shows once per session; git-leash honors a per-repo `.icmg/leash-allow` push allowlist you write yourself.
 - **v2.34.2** — **Fix.** The Windows zip now includes `libcrypto-3-x64.dll` and the VC runtime; v2.33.x–v2.34.1 could fail to start with `STATUS_DLL_NOT_FOUND` on a clean machine. Releases are now blocked if any needed DLL is missing.
 - **v2.34.1** — **Security + fixes.** WASM runtime wasmtime 43 → 48.0.11 LTS (Dec 2026 advisories, 2 critical; no more `libzstd.dll` dependency). `icmg update --apply` no longer fails with "file in use" when the system path is the install folder itself.

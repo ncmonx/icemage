@@ -4,6 +4,11 @@ Drop-in hook scripts for **Claude Code** (and other PreToolUse/PostToolUse hosts
 
 Each hook takes Tool input/output JSON on stdin and returns a JSON response controlling tool behavior.
 
+These are copies of what `icmg init` writes to `.claude/hooks/` (source of truth:
+`src/cli/hook_templates_*.hpp`). Keep `_common.sh` next to the hooks: it holds the
+zero-spawn JSON helpers they source. Without it they still work, one `icmg hookio`
+call per field slower.
+
 ---
 
 ## Available Hooks

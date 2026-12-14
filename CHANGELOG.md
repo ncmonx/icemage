@@ -4,6 +4,39 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.4
+
+**Fix: hook templates fail closed again and keep the downstream hardening (#314).**
+
+- Git leash: the template ran under `set -u` but read optional env vars bare
+  (`$ICMG_REBUILD_FRESH_OFF`, `$ICMG_PYTHON_OFF`, `$ICMG_NO_BASH`, and
+  `$PATH`). With them unset, which is the default, bash exited 1 before the
+  later rules ran, and the hook protocol reads 1 as allow. So rm -rf,
+  curl|bash, force-kill, python -c and leash self-protection never fired.
+  Every optional read in every template is now `${VAR:-}`, including
+  `$ICMG_NO_AUTO_COMPACT` and `$APPDATA` in prompt-recall and the
+  `${HOME:-$USERPROFILE}` fallbacks.
+- The leash gets the 2026-08-27 sweep: it matches on a copy of the command
+  with quoted spans blanked and `git -C/-c/--git-dir` stripped. So
+  `echo "git push origin main"` is no longer blocked, while
+  `git -C repo push --force`, `--delete` and `git push -u origin x` are.
+  The #311 allowlist (`.icmg/leash-allow`, ID=32) is kept.
+- New `.claude/hooks/_common.sh`: zero-spawn `hook_field`, `json_escape`,
+  `hook_context` and `hook_trivial_cmd`. The hooks source it instead of
+  spawning `icmg hookio` or `jq` per field (about 200 ms each on Windows). If
+  it is missing they fall back to `icmg hookio` rather than stop guarding.
+  `hook_field` unescapes `\\` first, so `C:\new` stays a backslash and not a
+  newline. Only bash-rewrite takes the trivial-command fast path, and never
+  for compound commands.
+- `grep-hook.js` gets the downstream fixes (compound and mutating commands,
+  Grep `file:line` output). `covenant-task-session` no longer exits 1 when
+  there are no covenants. All templates are ASCII only.
+- The templates moved out of `init_cmd.cpp` (3170 to 1950 lines) into
+  `src/cli/hook_templates_*.hpp`. New `tests/cli/test_hook_templates.cpp`
+  runs the real templates with bash under an empty environment: every hook
+  must exit 0 or 2 without "unbound variable", and the leash must still
+  block late rules.
+
 ## v2.34.3
 
 **Fix: the ritual gate clears, hook refresh keeps your hooks, hooks cost fewer tokens.**
