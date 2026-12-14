@@ -70,7 +70,12 @@ TEST("hook regex guard: no grep hook string uses an escaped dot (use [.])") {
 }
 
 TEST("hook regex guard: recall-gate mark skips a leading cd <dir> &&") {
+    // #314: the hook bodies live in hook_templates_*.hpp; the settings
+    // command strings stay in init_cmd.cpp. Check the union.
     std::string src = readFile(srcRoot() / "cli" / "commands" / "init_cmd.cpp");
+    for (auto& e : fs::directory_iterator(srcRoot() / "cli"))
+        if (e.path().filename().string().rfind("hook_templates_", 0) == 0)
+            src += readFile(e.path());
     ASSERT_CONTAINS(src, "_cdre='^cd[[:space:]][^&;]*(&&|;)[[:space:]]*'");
     ASSERT_CONTAINS(src, "icmg recall-gate mark");
 }
