@@ -10,8 +10,21 @@
 #include <sstream>
 #include <string>
 #ifdef _WIN32
-#include <io.h>
-#define ICMG_STDIN_ISATTY() (_isatty(_fileno(stdin)) != 0)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+// Only a real console counts: _isatty() is also true for the NUL device, so a
+// process started with stdin=NUL (hook runners, background tasks) skipped even
+// a redirected std::cin and read nothing. Reading NUL just hits EOF at once.
+inline bool icmgStdinIsConsole() {
+    DWORD mode = 0;
+    return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode) != 0;
+}
+#define ICMG_STDIN_ISATTY() (icmgStdinIsConsole())
 #else
 #include <unistd.h>
 #define ICMG_STDIN_ISATTY() (isatty(fileno(stdin)) != 0)

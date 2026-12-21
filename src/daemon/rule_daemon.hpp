@@ -103,10 +103,8 @@ private:
     mutable icmg::core::RecallCache rcache_;   // ram-brain: daemon-shared hot recall cache
     mutable int rcache_puts_ = 0;              // ram-brain: governor tick counter
     // v1.78.3 ram-brain persist wire: daemon owns Db + WriteQueue + scope-hydrate tracker.
-    // M6 daemon scheduler: background maintenance thread
-    std::atomic<bool>   stop_maint_{false};
-    std::thread         maint_thread_;
-    void                runMaintenance();
+    // (v2.34.10: the M6 cron-drain thread is gone -- cron_jobs run only in
+    // ServiceLoop::tickOnce, inside the project dir and time-boxed.)
 
     std::unique_ptr<icmg::core::Db>         persist_db_;
     std::unique_ptr<icmg::core::WriteQueue> persist_wq_;

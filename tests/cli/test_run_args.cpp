@@ -181,6 +181,34 @@ TEST("anti-nest: single-token nested shell line loses the wrapper") {
     auto r = parseRunArgs({"icmg run ls | grep x"});
     ASSERT_EQ(r.command, std::string("ls | grep x"));
 }
+// --timeout N: documented since v1.x but never parsed (it ran as the child
+// command). Now a leading flag: wall limit in ms; default 0 = no limit.
+TEST("run --timeout: leading flag sets the wall limit, both spellings") {
+    auto a = parseRunArgs({"--timeout", "1500", "sleep", "7"});
+    ASSERT_EQ(a.timeout_ms, 1500);
+    ASSERT_EQ(a.command, std::string("sleep 7"));
+    auto b = parseRunArgs({"--timeout=2500", "--raw", "ls"});
+    ASSERT_EQ(b.timeout_ms, 2500);
+    ASSERT_TRUE(b.raw);
+    ASSERT_EQ(b.command, std::string("ls"));
+}
+TEST("run --timeout: default is no limit; child's own --timeout untouched") {
+    ASSERT_EQ(parseRunArgs({"ls"}).timeout_ms, 0);
+    auto r = parseRunArgs({"curl", "--timeout", "5", "x"});
+    ASSERT_EQ(r.timeout_ms, 0);
+    ASSERT_EQ(r.command, std::string("curl --timeout 5 x"));
+}
+TEST("run --timeout: bad or missing value is an error, not the command") {
+    ASSERT_TRUE(!parseRunArgs({"--timeout", "abc", "ls"}).error.empty());
+    ASSERT_TRUE(!parseRunArgs({"--timeout"}).error.empty());
+    ASSERT_TRUE(!parseRunArgs({"--timeout=-5", "ls"}).error.empty());
+    ASSERT_TRUE(parseRunArgs({"--timeout", "0", "ls"}).error.empty());
+}
+TEST("run --timeout: survives anti-nest unwrap (inner wins, else outer)") {
+    ASSERT_EQ(parseRunArgs({"--timeout", "900", "icmg", "run", "ls"}).timeout_ms, 900);
+    ASSERT_EQ(parseRunArgs({"icmg", "run", "--timeout", "700", "ls"}).timeout_ms, 700);
+}
+
 TEST("anti-nest: other icmg subcommands are NOT unwrapped") {
     auto r = parseRunArgs({"icmg", "recall", "x"});
     ASSERT_EQ(r.command, std::string("icmg recall x"));

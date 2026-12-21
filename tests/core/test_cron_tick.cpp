@@ -1,5 +1,6 @@
 // M6 T1: daemon cron-tick integration tests.
-// Verifies CronStore::dueJobs + markRan contract used by maintenance thread.
+// Verifies CronStore::dueJobs + markRan contract used by ServiceLoop::tickOnce
+// (the only cron runner since v2.34.10; the daemon thread was removed).
 // Does NOT test the thread itself (avoid timing flakiness).
 #include "../test_main.hpp"
 #include "../../src/core/cron_store.hpp"

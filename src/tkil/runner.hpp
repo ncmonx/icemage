@@ -65,12 +65,13 @@ inline constexpr int kStreamTimeoutMs = 24 * 60 * 60 * 1000;
 
 inline core::ExecResult runCommand(const std::string& command,
                                    bool merge_stderr = true,
-                                   int timeout_ms = 60000) {
+                                   int timeout_ms = 60000,
+                                   int wall_ms    = 0) {   // v2.34.10: icmg run --timeout
     if (hasShellOperators(command))
-        return core::safeExecShell(command, merge_stderr, timeout_ms);
+        return core::safeExecShell(command, merge_stderr, timeout_ms, wall_ms);
     auto argv = parseArgv(command);
     if (argv.empty()) return {};
-    return core::safeExec(argv, merge_stderr, timeout_ms);
+    return core::safeExec(argv, merge_stderr, timeout_ms, wall_ms);
 }
 
 } // namespace icmg::tkil

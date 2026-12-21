@@ -3,6 +3,7 @@
 
 #include "../test_main.hpp"
 #include "../../src/core/parallel.hpp"
+#include "../../src/core/exec_utils.hpp"   // kExecTimeoutExit
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -12,6 +13,28 @@ using namespace icmg::core;
 TEST("parallel: empty input returns empty") {
     auto r = parallel({}, 4, false);
     ASSERT_EQ((int)r.size(), 0);
+}
+
+// v2.34.10: timeout_ms is a WALL limit, default none. As an idle limit (2.34.9)
+// it killed `icmg verify --command "<build>"` tasks, which print only at the end.
+TEST("parallel: default task has no time limit") {
+    ParallelTask t;
+    ASSERT_EQ(t.timeout_ms, 0);
+}
+
+TEST("parallel: timeout_ms kills a task that runs too long") {
+    std::vector<ParallelTask> ts;
+    ParallelTask t;
+#ifdef _WIN32
+    t.command = "ping -n 8 127.0.0.1";
+#else
+    t.command = "sleep 7";
+#endif
+    t.timeout_ms = 1500;
+    ts.push_back(t);
+    auto r = parallel(ts, 1, false);
+    ASSERT_EQ(r[0].exit_code, kExecTimeoutExit);
+    ASSERT_TRUE(r[0].duration_ms < 5000);
 }
 
 TEST("parallel: single task succeeds") {

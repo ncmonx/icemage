@@ -86,7 +86,8 @@ BaseFilter* Tkil::getFilter(CmdType type) const {
 
 int Tkil::runFiltered(const std::string& command, bool raw, bool json,
                       bool dry_run, bool stream, bool ultra,
-                      bool no_delta, bool last_full, bool no_tier, bool nano, bool gist) {
+                      bool no_delta, bool last_full, bool no_tier, bool nano, bool gist,
+                      int wall_ms) {
     CmdType type = detector_.detect(command);
 
     // A7: dry-run mode
@@ -116,7 +117,7 @@ int Tkil::runFiltered(const std::string& command, bool raw, bool json,
                 std::cout.write(d, (std::streamsize)n);
                 std::cout.flush();
             });
-            return runCommand(command, /*merge_stderr=*/true, kStreamTimeoutMs);
+            return runCommand(command, /*merge_stderr=*/true, kStreamTimeoutMs, wall_ms);
         }();
         if (!res.err.empty()) std::cerr << res.err << "\n";  // spawn failure text
         if (!raw) {
@@ -134,7 +135,11 @@ int Tkil::runFiltered(const std::string& command, bool raw, bool json,
     }
 
     // Execute (A1: argv-safe via parseArgv + safeExec)
-    auto result = runCommand(command, /*merge_stderr=*/true);
+    // An explicit --timeout is the cap: drop the 60 s silence limit so a quiet
+    // build that prints only at the end is not killed before its wall time.
+    auto result = wall_ms > 0
+        ? runCommand(command, /*merge_stderr=*/true, /*idle=*/0, wall_ms)
+        : runCommand(command, /*merge_stderr=*/true);
 
     std::string combined = result.out;
     if (!result.err.empty() && result.out.empty()) combined = result.err;

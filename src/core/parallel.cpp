@@ -43,7 +43,7 @@ parallel(const std::vector<ParallelTask>& tasks,
             // safeExecShell uses `cmd.exe /s /c "<command>"` on Windows
             // (preserving internal quotes) and `/bin/sh -c <command>` on POSIX.
             ExecResult r = safeExecShell(tasks[i].command, /*merge_stderr=*/false,
-                                          tasks[i].timeout_ms);
+                                          /*idle=*/0, /*wall=*/tasks[i].timeout_ms);
             results[i].exit_code   = r.exit_code;
             results[i].stdout_str  = std::move(r.out);
             results[i].stderr_str  = std::move(r.err);

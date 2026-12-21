@@ -198,10 +198,17 @@ bool queryWindowsSchedule(const std::string& task_name, std::string* status_out)
     return true;
 }
 
+// schtasks can trickle ~1 line/s for minutes on a busy Task Scheduler (seen
+// 2026-12-21: >4 min), so an idle limit never fires -- cap the WALL time and
+// work with whatever rows arrived (each CSV row is complete on its own).
+inline constexpr int kSchtasksQueryWallMs  = 30000;
+inline constexpr int kSchtasksDeleteWallMs = 15000;
+
 int sweepLegacySchtasks() {
     auto res = safeExecShell(
-        "MSYS_NO_PATHCONV=1 schtasks /Query /FO CSV /NH", false, 10000);
-    if (res.exit_code != 0 || res.out.empty()) return 0;
+        "MSYS_NO_PATHCONV=1 schtasks /Query /FO CSV /NH", false, 10000,
+        kSchtasksQueryWallMs);
+    if ((res.exit_code != 0 && !res.timed_out) || res.out.empty()) return 0;
     int deleted = 0;
     std::istringstream iss(res.out);
     std::string line;
@@ -234,7 +241,7 @@ int sweepLegacySchtasks() {
         if (!match) continue;
         std::string del = "MSYS_NO_PATHCONV=1 schtasks /Delete /TN \""
                         + name + "\" /F";
-        auto d = safeExecShell(del, true, 5000);
+        auto d = safeExecShell(del, true, 5000, kSchtasksDeleteWallMs);
         if (d.exit_code == 0) ++deleted;
     }
     return deleted;
