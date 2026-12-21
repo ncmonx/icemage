@@ -51,6 +51,16 @@ std::string timeoutNote(Expiry e, Limits lim);
 using OutFn = std::function<void(const char* data, size_t n)>;
 
 #ifdef _WIN32
+// #328: the exec job's two states (handles are HANDLE, typed void* here so
+// this header stays <windows.h>-free).
+// createExecJob(): BREAKAWAY_OK + KILL_ON_JOB_CLOSE -- for the window while
+//   the child is still suspended, so a parent that dies before ResumeThread
+//   takes the never-run child with it instead of leaking it forever.
+// releaseKillOnClose(): BREAKAWAY_OK only -- once the child runs, closing the
+//   job must not take its background work down. Returns false on failure.
+void* createExecJob();
+bool  releaseKillOnClose(void* job);
+
 // Spawn `cmd` (wide, mutable, as CreateProcessW wants) suspended inside a
 // fresh job object, drain both pipes, enforce `lim`. `app` / `env` may be
 // null; `flags` are extra CreateProcess flags. Returns false when

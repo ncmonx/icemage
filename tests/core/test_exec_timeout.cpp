@@ -2,6 +2,7 @@
 #include "../test_main.hpp"
 #include "../../src/core/exec_utils.hpp"
 #include "../../src/core/exec_wait.hpp"
+#include "../../src/core/user_identity.hpp"   // #328
 
 #include <cstdlib>
 #include <iostream>
@@ -173,5 +174,101 @@ TEST("spawnDetached #311: detached child does not hold the caller's stdout pipe"
     }
     close(p[0]);
     ASSERT_TRUE(eof);
+}
+#endif
+
+// ---- #328: git identity without a spawn; job kills only a suspended child --
+
+TEST("user_identity #328: [user] email is read") {
+    auto e = icmg::core::gitConfigUserEmail("[core]\n\tautocrlf = true\n[user]\n\tname = Kak\n\temail = kak@x.id\n");
+    ASSERT_TRUE(e.has_value());
+    ASSERT_EQ(*e, std::string("kak@x.id"));
+}
+
+TEST("user_identity #328: last email wins, case-insensitive keys, quotes + comments stripped") {
+    auto e = icmg::core::gitConfigUserEmail("[User]\nEmail = a@x\n[core]\nemail = no@x\n[user]\n  email = \"b@x\" ; old was a@x\n");
+    ASSERT_TRUE(e.has_value());
+    ASSERT_EQ(*e, std::string("b@x"));
+}
+
+TEST("user_identity #328: email outside [user] or absent -> nullopt") {
+    ASSERT_TRUE(!icmg::core::gitConfigUserEmail("[core]\nemail = no@x\n# [user]\n").has_value());
+    ASSERT_TRUE(!icmg::core::gitConfigUserEmail("").has_value());
+}
+
+TEST("user_identity #328: header-line value is honoured") {
+    auto e = icmg::core::gitConfigUserEmail("[user] email = inline@x\n");
+    ASSERT_TRUE(e.has_value());
+    ASSERT_EQ(*e, std::string("inline@x"));
+}
+
+TEST("user_identity #328: [user \"sub\"] email is a different key") {
+    auto e = icmg::core::gitConfigUserEmail("[user]\nemail = real@x\n[user \"work\"]\nemail = sub@x\n");
+    ASSERT_TRUE(e.has_value());
+    ASSERT_EQ(*e, std::string("real@x"));
+}
+
+TEST("user_identity #328: [include] / [includeIf] are flagged for the git fallback") {
+    bool inc = false;
+    icmg::core::gitConfigUserEmail("[user]\nemail = a@x\n[include]\npath = ~/.work\n", &inc);
+    ASSERT_TRUE(inc);
+    inc = false;
+    icmg::core::gitConfigUserEmail("[includeIf \"gitdir:~/w/\"]\npath = w\n", &inc);
+    ASSERT_TRUE(inc);
+    inc = true;
+    icmg::core::gitConfigUserEmail("[user]\nemail = a@x\n", &inc);
+    ASSERT_TRUE(!inc);
+}
+
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+namespace {
+// Start a long ping suspended inside `job` (and optionally resume it).
+PROCESS_INFORMATION spawnInJob(HANDLE job, bool resume) {
+    wchar_t cmd[] = L"ping -n 30 127.0.0.71";
+    STARTUPINFOW si{}; si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &pi))
+        return pi;
+    AssignProcessToJobObject(job, pi.hProcess);
+    if (resume) ResumeThread(pi.hThread);
+    return pi;
+}
+}  // namespace
+
+// The orphan of #328: parent gone (job handle closed) while the child is
+// still suspended -> the child must die, not linger suspended forever.
+TEST("exec job #328: closing the job kills a still-suspended child") {
+    HANDLE job = (HANDLE)icmg::core::exec_wait::createExecJob();
+    ASSERT_TRUE(job != nullptr);
+    auto pi = spawnInJob(job, /*resume=*/false);
+    ASSERT_TRUE(pi.hProcess != nullptr);
+    CloseHandle(job);
+    DWORD w = WaitForSingleObject(pi.hProcess, 5000);
+    if (w != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    ASSERT_EQ((long)w, (long)WAIT_OBJECT_0);
+}
+
+// Once running (releaseKillOnClose), closing the job must NOT take the
+// child's background work down -- a normal finish leaves it alone.
+TEST("exec job #328: after release, closing the job leaves a running child alive") {
+    HANDLE job = (HANDLE)icmg::core::exec_wait::createExecJob();
+    ASSERT_TRUE(job != nullptr);
+    auto pi = spawnInJob(job, /*resume=*/true);
+    ASSERT_TRUE(pi.hProcess != nullptr);
+    ASSERT_TRUE(icmg::core::exec_wait::releaseKillOnClose(job));
+    CloseHandle(job);
+    DWORD w = WaitForSingleObject(pi.hProcess, 1500);
+    TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    ASSERT_EQ((long)w, (long)WAIT_TIMEOUT);
 }
 #endif
