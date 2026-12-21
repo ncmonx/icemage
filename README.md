@@ -86,6 +86,7 @@ The AI keeps its full intelligence. Your wallet keeps more of its money.
 
 ## ✨ What's new
 
+- **v2.34.12** — **No more suspended `git config user.email` processes (#328).** A command child is now killed with icmg if icmg dies before resuming it, and the user identity is read from git config files without spawning git.
 - **v2.34.11** — **`icmg service start` no longer hangs a piped caller.** The service now starts fully detached from this binary instead of through `cmd /c start`.
 - **v2.34.10** — **`icmg run --timeout N` works.** The documented flag was never parsed; now it kills the command tree after N ms (exit 124). `icmg parallel --timeout-ms` is a wall limit with no default, so quiet builds under `verify` are no longer killed after 60 s.
 - **v2.34.9** — **A stuck service task no longer freezes icmg.** Each `icmg service` task runs as a time-limited child that is killed on timeout, and command timeouts now actually stop the command (the whole process tree on Windows).

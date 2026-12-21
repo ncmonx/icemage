@@ -4,6 +4,22 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.12
+
+**No more suspended `git config user.email` processes (#328).**
+
+- Every command child starts suspended so it can be put in a kill-on-timeout
+  job before it runs. If icmg died between creating the child and resuming
+  it (a hook torn down at exit, a killed host), the child stayed suspended
+  forever. The job is now created with kill-on-close, so such a child dies
+  with icmg; kill-on-close is cleared right after the resume, so normal
+  background work of a child is not affected.
+- The user identity (`ICMG_USER`, else git `user.email`) no longer spawns
+  git: icmg reads the repo, global and XDG git config itself. It still asks
+  git when the answer depends on something it does not parse (`[include]`,
+  `[includeIf]`, `GIT_DIR`, worktrees, `GIT_CONFIG_*` env, or an email that
+  is only in the system config).
+
 ## v2.34.11
 
 **`icmg service start` returns at once, even when its output is piped.**

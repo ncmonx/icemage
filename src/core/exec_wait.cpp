@@ -51,6 +51,28 @@ std::string timeoutNote(Expiry e, Limits lim) {
 
 #ifdef _WIN32
 
+namespace {
+bool setJobLimits(HANDLE job, DWORD flags) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
+    li.BasicLimitInformation.LimitFlags = flags;
+    return SetInformationJobObject(job, JobObjectExtendedLimitInformation,
+                                   &li, sizeof(li)) != 0;
+}
+}  // namespace
+
+// #328: a parent that dies between CreateProcess(SUSPENDED) and ResumeThread
+// (hook worker torn down at exit, host kill) used to leave the child
+// suspended forever -- hundreds of `git config user.email` seen on one box.
+void* createExecJob() {
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job) setJobLimits(job, JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
+    return job;
+}
+
+bool releaseKillOnClose(void* job) {
+    return job && setJobLimits((HANDLE)job, JOB_OBJECT_LIMIT_BREAKAWAY_OK);
+}
+
 bool runWin(const wchar_t* app, wchar_t* cmd, void* env, unsigned long flags,
             bool merge_stderr, Limits lim, const OutFn& on_out,
             ExecResult& r, unsigned long* create_err) {
@@ -79,14 +101,9 @@ bool runWin(const wchar_t* app, wchar_t* cmd, void* env, unsigned long flags,
 
     // The job lets a timeout kill the whole tree (cmd.exe / bash -> the real
     // worker). BREAKAWAY_OK: spawnDetached() daemons leave the job, so they
-    // survive both a normal finish and a kill. No KILL_ON_JOB_CLOSE -- a
-    // child that finished normally never takes its background work down.
-    HANDLE job = CreateJobObjectW(nullptr, nullptr);
-    if (job) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
-        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof(li));
-    }
+    // survive both a normal finish and a kill. #328: kill-on-close only while
+    // the child is suspended (see createExecJob in exec_wait.hpp).
+    HANDLE job = (HANDLE)createExecJob();
 
     PROCESS_INFORMATION pi{};
     const int64_t t0 = nowMs();
@@ -104,6 +121,7 @@ bool runWin(const wchar_t* app, wchar_t* cmd, void* env, unsigned long flags,
     }
     const bool in_job = job && AssignProcessToJobObject(job, pi.hProcess);
     ResumeThread(pi.hThread);
+    if (in_job) releaseKillOnClose(job);   // #328: running now
 
     struct Pipe { HANDLE h; bool open; bool is_out; };
     Pipe pipes[2] = {{hOutR, true, true}, {hErrR, hErrR != nullptr, false}};
