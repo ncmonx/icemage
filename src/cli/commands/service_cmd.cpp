@@ -185,7 +185,15 @@ private:
         int64_t now = (int64_t)std::time(nullptr);
         for (auto& [k, v] : j["tasks"].items()) {
             int64_t ts = v.value("last_success", 0LL);
-            std::cout << "    " << k << ": " << (ts ? std::to_string(now - ts) + "s ago" : "never") << "\n";
+            std::cout << "    " << k << ": " << (ts ? std::to_string(now - ts) + "s ago" : "never");
+            // #324: show the last run's result when it was not a success.
+            std::string res = v.value("last_result", std::string());
+            if (!res.empty() && res != "ok") {
+                int64_t run = v.value("last_run", 0LL);
+                std::cout << " (last run " << (run ? std::to_string(now - run) + "s ago" : "?")
+                          << ": " << res << ")";
+            }
+            std::cout << "\n";
         }
         return 0;
     }

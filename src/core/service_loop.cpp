@@ -11,6 +11,7 @@
 #include "exec_server.hpp"
 #include "log_rotate.hpp"
 #include "prefetch_cache.hpp"
+#include "service_tasks.hpp"
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -49,27 +50,8 @@ void installSignalHandlers() {
 #endif
 }
 
-// Per-task schedule: name → interval-seconds + argv to forward to the
-// matching BaseCommand. Tunable via service-state.json overrides later.
-struct TaskSpec {
-    const char* name;            // service-state.json key + log label
-    int         interval_secs;
-    const char* cmd_name;        // Registry<BaseCommand>::create key
-    std::vector<std::string> argv;
-};
-
-static std::vector<TaskSpec> defaultTasks() {
-    return {
-        {"backup",         60 * 60,   "backup",         {"snapshot", "--note", "auto-hourly"}},
-        {"backup-prune",   60 * 60,   "backup",         {"prune"}},
-        {"maintain",       60 * 60 * 6,"maintain",      {"run"}},
-        {"mirror",         60 * 15,   "mirror",         {"sync"}},
-        {"sentinel",       60 * 15,   "sentinel",       {"run", "--quiet"}},
-        {"shadow-upgrade", 60 * 60 * 24,"shadow-upgrade",{"check"}},
-    };
-}
-
-// service-state.json: { "tasks": { "<name>": { "last_success": <ts> } } }
+// service-state.json: { "tasks": { "<name>": { "last_success": <ts>,
+//   "last_run": <ts>, "last_result": "ok|failed|timeout", "last_ms": <n> } } }
 static json readState() {
     json j;
     try {
@@ -98,8 +80,23 @@ static int64_t lastSuccess(const json& state, const std::string& task) {
     try { return t["last_success"].get<int64_t>(); } catch (...) { return 0; }
 }
 
-static void stampSuccess(json& state, const std::string& task, int64_t now) {
-    state["tasks"][task]["last_success"] = now;
+// #324: due-ness counts from the last RUN so a task that keeps timing out
+// waits a full interval instead of being retried every tick.
+static int64_t lastRun(const json& state, const std::string& task) {
+    try {
+        auto& t = state.at("tasks").at(task);
+        if (t.contains("last_run")) return t["last_run"].get<int64_t>();
+    } catch (...) {}
+    return lastSuccess(state, task);
+}
+
+static void stampRun(json& state, const std::string& task, int64_t now,
+                     const service_tasks::RunOutcome& o) {
+    auto& t = state["tasks"][task];
+    t["last_run"] = now;
+    t["last_result"] = o.result;
+    t["last_ms"] = o.duration_ms;
+    if (std::string(o.result) == service_tasks::kResultOk) t["last_success"] = now;
 }
 
 } // namespace
@@ -137,38 +134,27 @@ void ServiceLoop::tickOnce() {
     // v1.13.0: rotate logs (cheap, idempotent).
     try { log_rotate::rotateIcmgLogs(); } catch (...) {}
 
-    auto& reg = Registry<cli::BaseCommand>::instance();
     auto state = readState();
-    int64_t now = (int64_t)std::time(nullptr);
-    bool any_ran = false;
 
-    for (auto& t : defaultTasks()) {
+    // #324: each task is a time-boxed child process (service_tasks.hpp); the
+    // state is written after EACH task so status stays truthful mid-tick.
+    for (auto& t : service_tasks::defaultTasks()) {
         if (g_stop.load()) break;
-        int64_t since = now - lastSuccess(state, t.name);
-        if (since < t.interval_secs) continue;
-
-        try {
-            auto cmd = reg.create(t.cmd_name);
-            if (!cmd) continue;
-            (void)cmd->run(t.argv);
-            stampSuccess(state, t.name, now);
-            any_ran = true;
-        } catch (...) {
-            // Best-effort — try again next tick.
-        }
+        int64_t now = (int64_t)std::time(nullptr);
+        if (!service_tasks::isDue(now, lastRun(state, t.name), t.interval_secs)) continue;
+        auto o = service_tasks::runChild(t.cmd_name, t.argv, t.wall_ms);
+        if (std::string(o.result) == service_tasks::kResultTimeout)
+            std::cerr << "icmg service: task '" << t.name << "' killed after "
+                      << t.wall_ms << " ms\n";
+        stampRun(state, t.name, now, o);
+        writeState(state);
     }
-    if (any_ran) writeState(state);
+    int64_t now = (int64_t)std::time(nullptr);
 
-    // v1.6.0 + v1.11.1: fire per-project cron_jobs IN-PROCESS.
-    //
-    // Previous (v1.6.0-v1.11.0): each due chore spawned `cd <proj> && icmg
-    // <chore>` as detached subprocess. With 10+ jobs across N projects
-    // every 15min, this leaked stale icmg.exe orphans when any chore hung
-    // (DB lock, wscript stuck). Process bloat + WAL contention.
-    //
-    // Now: tokenize chore -> registry lookup -> cmd->run(argv) directly in
-    // this process. chdir saved+restored per chore. try/catch isolates
-    // chore crashes from service main loop.
+    // Per-project cron_jobs. v1.11.1 moved them in-process because detached
+    // `cd <proj> && icmg <chore>` spawns leaked orphans when a chore hung.
+    // #324: they now run as bounded children (killed on expiry, never
+    // detached), so a hung chore can neither leak nor freeze the loop.
     try {
         CronStore cs(Config::instance().globalDbPath());
         auto due = cs.dueJobs(now);
@@ -180,24 +166,14 @@ void ServiceLoop::tickOnce() {
                 continue;
             }
 
-            // Tokenize chore on whitespace into argv.
-            std::vector<std::string> argv;
-            {
-                std::string cur;
-                for (char c : j.chore) {
-                    if (c == ' ' || c == '\t') {
-                        if (!cur.empty()) { argv.push_back(cur); cur.clear(); }
-                    } else cur += c;
-                }
-                if (!cur.empty()) argv.push_back(cur);
-            }
+            auto argv = service_tasks::tokenizeChore(j.chore);
             if (argv.empty()) { cs.markRan(j.project_path, j.chore, now); continue; }
 
             std::string cmd_name = argv.front();
             std::vector<std::string> rest(argv.begin() + 1, argv.end());
 
-            // Save + switch cwd. SetCurrentDirectory is process-global -
-            // safe here because tickOnce runs serially in single thread.
+            // Switch cwd so the child inherits the project dir; tickOnce is
+            // single-threaded, so the process-global cwd is safe to borrow.
             fs::path saved_cwd = fs::current_path(ec);
             if (ec) { ec.clear(); }
             fs::current_path(j.project_path, ec);
@@ -208,21 +184,10 @@ void ServiceLoop::tickOnce() {
                 continue;
             }
 
-            try {
-                auto cmd = reg.create(cmd_name);
-                if (cmd) {
-                    (void)cmd->run(rest);
-                } else {
-                    std::cerr << "icmg service: unknown chore cmd '"
-                              << cmd_name << "' for " << j.project_path << "\n";
-                }
-            } catch (const std::exception& e) {
-                std::cerr << "icmg service: chore '" << j.chore
-                          << "' threw: " << e.what() << "\n";
-            } catch (...) {
-                std::cerr << "icmg service: chore '" << j.chore
-                          << "' threw unknown exception\n";
-            }
+            auto o = service_tasks::runChild(cmd_name, rest, service_tasks::kChoreWallMs);
+            if (std::string(o.result) == service_tasks::kResultTimeout)
+                std::cerr << "icmg service: chore '" << j.chore << "' in " << j.project_path
+                          << " killed after " << service_tasks::kChoreWallMs << " ms\n";
 
             // Restore cwd unconditionally - even if chore threw.
             if (!saved_cwd.empty()) {

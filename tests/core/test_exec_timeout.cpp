@@ -1,12 +1,76 @@
-// v1.78.4: placeholder — safeExecShell regression tests removed (flaky in ctest
-// due to cmd.exe pipe-flush timing in VS test runner environment). The init 30-min
-// hang fix is in init_cmd.cpp (CreateProcessA with bInheritHandles=FALSE), not in
-// safeExecShell. Updating_lock tests cover the other v1.78.4 bug fix.
+// safeExec / safeExecShell timeout + shell resolution tests.
 #include "../test_main.hpp"
 #include "../../src/core/exec_utils.hpp"
+#include "../../src/core/exec_wait.hpp"
 
-TEST("exec_timeout: placeholder - init hang fix is in init_cmd.cpp not safeExecShell") {
-    ASSERT_TRUE(true);
+#include <cstdlib>
+#include <iostream>
+// ---- #324: timeout_ms must actually bound the call -------------------------
+// Before #324 the Windows path blocked in ReadFile until the pipe closed and the
+// POSIX path blocked in waitpid(0), so a runaway child (maintain -> `icmg memory
+// consolidate` spinning for hours) wedged the service tick forever.
+namespace {
+#ifdef _WIN32
+const std::vector<std::string> kSleeper = {"ping", "-n", "8", "127.0.0.1"};  // ~7 s
+// Shell-neutral: bash, pwsh and cmd all run Windows ping (~7 s, prints 1/s).
+const char* kShellSleeper = "ping -n 8 127.0.0.1";
+// Absolute cmd.exe (ComSpec): another test may leave PATH trimmed, and a bare
+// "cmd" then falls back to bash, which rewrites "/c" into "C:/".
+const std::vector<std::string> kEchoHi = {
+    std::getenv("ComSpec") ? std::getenv("ComSpec") : "C:\\Windows\\System32\\cmd.exe",
+    "/c", "echo hi"};
+#else
+const std::vector<std::string> kSleeper = {"sleep", "7"};
+const char* kShellSleeper = "sleep 7; echo late";
+const std::vector<std::string> kEchoHi = {"echo", "hi"};
+#endif
+}  // namespace
+
+TEST("exec_timeout #324: safeExec kills a child that outlives timeout_ms") {
+    auto r = icmg::core::safeExec(kSleeper, false, 500);
+    ASSERT_TRUE(r.timed_out);
+    ASSERT_EQ(r.exit_code, icmg::core::kExecTimeoutExit);
+    ASSERT_TRUE(r.duration_ms < 3000);
+}
+
+TEST("exec_timeout #324: safeExecShell kills the whole shell tree on timeout") {
+    // wall limit: the Windows sleeper prints every second, so idle never fires.
+    auto r = icmg::core::safeExecShell(kShellSleeper, false, 0, 1500);
+    ASSERT_TRUE(r.timed_out);
+    ASSERT_EQ(r.exit_code, icmg::core::kExecTimeoutExit);
+    ASSERT_TRUE(r.duration_ms < 5000);
+    ASSERT_TRUE(r.out.find("late") == std::string::npos);
+}
+
+TEST("exec_timeout #324: wall_ms kills a child that keeps printing") {
+    // ping / sleep never go silent long enough for a 0 (= off) idle limit.
+    auto r = icmg::core::safeExec(kSleeper, false, 0, 1500);
+    ASSERT_TRUE(r.timed_out);
+    ASSERT_TRUE(r.duration_ms < 5000);
+    ASSERT_TRUE(r.err.find("wall limit") != std::string::npos);
+}
+
+TEST("exec_wait #324: checkExpiry picks idle, wall, or none") {
+    using namespace icmg::core::exec_wait;
+    Limits both{100, 1000};
+    ASSERT_TRUE(checkExpiry(50, 0, 0, both) == Expiry::None);
+    ASSERT_TRUE(checkExpiry(150, 0, 0, both) == Expiry::Idle);
+    ASSERT_TRUE(checkExpiry(150, 0, 100, both) == Expiry::None);   // fresh output
+    ASSERT_TRUE(checkExpiry(1000, 0, 990, both) == Expiry::Wall);  // wall wins
+    Limits none{0, 0};
+    ASSERT_TRUE(checkExpiry(1000000, 0, 0, none) == Expiry::None);
+    ASSERT_TRUE(timeoutNote(Expiry::None, both).empty());
+    ASSERT_TRUE(timeoutNote(Expiry::Idle, both).find("100 ms") != std::string::npos);
+}
+
+TEST("exec_timeout #324: a fast child keeps its output and is not flagged") {
+    auto r = icmg::core::safeExec(kEchoHi, false, 10000);
+    if (r.out.find("hi") == std::string::npos)
+        std::cerr << "    [diag] exit=" << r.exit_code << " ms=" << r.duration_ms
+                  << " timed_out=" << r.timed_out << " out=[" << r.out << "] err=[" << r.err << "]\n";
+    ASSERT_FALSE(r.timed_out);
+    ASSERT_EQ(r.exit_code, 0);
+    ASSERT_TRUE(r.out.find("hi") != std::string::npos);
 }
 
 // resolveWinShell — pure shell-path resolution (CreateProcess PATH-search fix)

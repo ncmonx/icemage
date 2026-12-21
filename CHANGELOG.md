@@ -4,6 +4,29 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.9
+
+**A stuck `icmg service` task can no longer freeze icmg (#324).**
+
+- The resident service ran every task (backup, maintain, mirror, sentinel,
+  shadow-upgrade, project cron chores) inside its own process with no time
+  limit, and saved `service-state.json` only after the whole batch. When one
+  task hung, every `last-tick` kept ageing, the service stayed busy, and other
+  icmg calls (`profile`, `config`) timed out until the process was killed.
+- Each task now runs as a child `icmg <task>` with a time limit (maintain 30
+  min, cron chores 15 min, others 10 min). On expiry the child is killed,
+  the run is recorded as `timeout`, and the loop goes on. State is saved
+  after each task; `icmg service status` shows a failed or timed-out last run.
+- `safeExec` / `safeExecShell` now enforce their timeout. On Windows the
+  reader blocked until the pipe closed and never killed the child; on Linux
+  and macOS it waited for the child forever after a quiet period. The
+  timeout now counts silence, a new optional `wall_ms` caps total runtime,
+  a killed child returns exit code 124 with `timed_out` set, and on Windows
+  the whole process tree is killed (job object). Detached daemons leave the
+  job, so they keep running.
+- New modules: `src/core/exec_wait.*` (bounded wait), `src/core/service_tasks.*`
+  (task table and child runner). Tests: 7 new.
+
 ## v2.34.8
 
 **`icmg emit-agents-md` follows the same keep-your-edits rules as `icmg init`.**
