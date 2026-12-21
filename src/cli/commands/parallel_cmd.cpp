@@ -23,7 +23,7 @@ public:
             "Options:\n"
             "  --task \"<cmd>\"           Add a task (repeatable)\n"
             "  --max-concurrency N      Cap concurrent children (default = cpu_count, hard cap 32)\n"
-            "  --timeout-ms N           Per-task timeout (default 60000)\n"
+            "  --timeout-ms N           Per-task wall limit in ms, kill -> exit 124 (default: none)\n"
             "  --fail-fast              Cancel pending tasks on first non-zero exit\n"
             "  --merge json|concat|none JSON top-level array merge / newline concat / per-task block (default json)\n"
             "  --json                   Full result JSON (per-task exit/stdout/stderr/duration)\n\n"
@@ -40,13 +40,13 @@ public:
 
         std::vector<core::ParallelTask> tasks;
         int max_conc = 0;
-        int timeout_ms = 60000;
+        int timeout_ms = 0;   // v2.34.10: wall limit, none by default
         bool fail_fast = hasFlag(args, "--fail-fast");
         std::string merge = flagValue(args, "--merge", "json");
         bool full_json = hasFlag(args, "--json");
 
         try { max_conc   = std::stoi(flagValue(args, "--max-concurrency", "0")); } catch (...) {}
-        try { timeout_ms = std::stoi(flagValue(args, "--timeout-ms", "60000")); } catch (...) {}
+        try { timeout_ms = std::stoi(flagValue(args, "--timeout-ms", "0")); } catch (...) {}
 
         // Collect repeated --task <cmd>
         for (size_t i = 0; i < args.size(); ++i) {

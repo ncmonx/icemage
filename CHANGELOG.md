@@ -4,6 +4,31 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.10
+
+**`icmg run --timeout` works, and `icmg parallel` stops killing quiet tasks.**
+
+- `icmg run --timeout N` was documented for a long time but never parsed: the
+  flag and its value ran as part of the child command. It is now a leading
+  icmg-run flag (`--timeout N` or `--timeout=N`, ms): the command and its
+  whole process tree are killed after N ms total, exit 124. With it, the 60 s
+  silence limit of a buffered run no longer applies, so a build that prints
+  only at the end can run up to N. A bad value is an error (exit 2), and a
+  child's own `--timeout` after the command name is left alone.
+- `icmg parallel --timeout-ms N` is now a wall limit, default none. Since
+  v2.34.9 it was a 60 s silence limit, which killed
+  `icmg verify --command "<build>"` tasks that print only when they finish.
+- Cron chores ran twice inside `icmg service`: the embedded rule-daemon still
+  had its old cron thread, which ran every due chore again in the service's
+  own folder (not the project) with a 30 s silence kill. It is removed; chores
+  run once, in their project folder, time-boxed. On one machine this had left
+  17 `icmg memory consolidate` runs going at 100% CPU.
+- Windows: stdin-reading commands (`hookio get`, `--ctx-stdin`) read nothing
+  when started with stdin = NUL, because NUL counts as a TTY to `_isatty`.
+  Only a real console now skips the read.
+- The legacy-schtasks sweep (`init`, `cronjobs`) caps `schtasks /Query` at
+  30 s total; on a busy Task Scheduler it trickled output for minutes.
+
 ## v2.34.9
 
 **A stuck `icmg service` task can no longer freeze icmg (#324).**

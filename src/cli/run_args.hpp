@@ -19,9 +19,21 @@ struct RunArgs {
     bool raw = false, json_out = false, dry_run = false, stream = false,
          yes = false, ultra = false, no_delta = false, last_full = false, no_tier = false,
          nano = false, gist = false;
+    // --timeout N (ms): WALL limit for the child; 0 = none (v2.34.10 -- the flag
+    // was documented for years but never parsed, so it ran as the command).
+    int                      timeout_ms = 0;
+    std::string              error;      // non-empty = bad icmg-run flag usage
     std::string              command;    // quoted, shell-ready child command line
     std::vector<std::string> cmd_args;   // raw (unquoted) child tokens
 };
+
+// Parse a non-negative millisecond count; false on junk/negative/overflow.
+inline bool parseRunTimeoutMs(const std::string& v, int& out) {
+    if (v.empty() || v.size() > 9) return false;
+    for (char c : v) if (c < '0' || c > '9') return false;
+    out = std::stoi(v);
+    return true;
+}
 
 // Quote a token containing whitespace/quotes/backslashes so the downstream
 // shell (bash -c on Windows, sh -c on Unix) recovers the original token.
@@ -68,7 +80,13 @@ inline std::string stripNestedRunPrefix(const std::string& line) {
         while (pos != std::string::npos && s[pos] == '-') {
             size_t pe = s.find_first_of(" \t", pos);
             if (pe == std::string::npos) { pos = std::string::npos; break; }
+            bool takes_value = s.compare(pos, pe - pos, "--timeout") == 0;
             pos = s.find_first_not_of(" \t", pe);
+            if (takes_value && pos != std::string::npos) {   // skip its value too
+                pe = s.find_first_of(" \t", pos);
+                if (pe == std::string::npos) { pos = std::string::npos; break; }
+                pos = s.find_first_not_of(" \t", pe);
+            }
         }
         if (pos == std::string::npos) return "";
         s = s.substr(pos);
@@ -80,7 +98,14 @@ inline RunArgs parseRunArgs(const std::vector<std::string>& args) {
     RunArgs r;
     bool in_cmd = false;       // first command token seen -> stop parsing our flags
     bool passthrough = false;  // bare "--" seen -> everything after is verbatim
+    bool want_timeout = false; // previous token was a bare `--timeout`
     for (const auto& a : args) {
+        if (want_timeout) {
+            want_timeout = false;
+            if (!parseRunTimeoutMs(a, r.timeout_ms))
+                r.error = "--timeout needs a non-negative number of ms, got '" + a + "'";
+            continue;
+        }
         if (a.empty()) continue;
         if (!in_cmd && !passthrough && a == "--") { passthrough = true; continue; }
         if (!in_cmd && !passthrough && a.size() > 1 && a[0] == '-') {
@@ -95,11 +120,18 @@ inline RunArgs parseRunArgs(const std::vector<std::string>& args) {
             else if (a == "--no-tier")    { r.no_tier   = true; continue; }
             else if (a == "--nano")       { r.nano      = true; continue; }
             else if (a == "--gist")       { r.gist      = true; continue; }
+            else if (a == "--timeout")    { want_timeout = true; continue; }
+            else if (a.rfind("--timeout=", 0) == 0) {
+                if (!parseRunTimeoutMs(a.substr(10), r.timeout_ms))
+                    r.error = "--timeout needs a non-negative number of ms, got '" + a.substr(10) + "'";
+                continue;
+            }
             // unknown leading flag -> treat as the start of the child command
         }
         in_cmd = true;
         r.cmd_args.push_back(a);
     }
+    if (want_timeout) r.error = "--timeout needs a value (ms)";
     // Build the shell-ready command line. A SINGLE token is already a complete
     // shell line (the user quoted the whole command: `icmg run "ls | grep x"`),
     // so use it verbatim -- re-quoting it would make `bash -c` treat the entire
@@ -123,6 +155,8 @@ inline RunArgs parseRunArgs(const std::vector<std::string>& args) {
         ri.no_tier  = ri.no_tier  || r.no_tier;
         ri.nano     = ri.nano     || r.nano;
         ri.gist     = ri.gist     || r.gist;
+        if (ri.timeout_ms == 0) ri.timeout_ms = r.timeout_ms;  // inner wins, else outer
+        if (ri.error.empty())   ri.error      = r.error;
         return ri;
     }
 

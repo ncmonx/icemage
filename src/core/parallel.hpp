@@ -14,7 +14,9 @@ namespace icmg::core {
 
 struct ParallelTask {
     std::string command;       // shell-style; safe-exec'd via /bin/sh -c (Unix) or cmd /c (Win)
-    int         timeout_ms = 60000;
+    // v2.34.10: WALL limit in ms, <= 0 = none (kill -> exit kExecTimeoutExit).
+    // Was an idle limit in 2.34.9, which killed quiet builds under `verify`.
+    int         timeout_ms = 0;
     std::string id;            // optional tag, echoed back in result
 };
 

@@ -155,7 +155,9 @@ public:
             "  --txn        Transactional (lite): snapshot tracked files before the\n"
             "               command, show the change set after; then --txn-commit to\n"
             "               accept or --txn-abort to revert (--txn-diff to re-review)\n"
-            "  --timeout N  Execution timeout in ms (default: 60000)\n";
+            "  --timeout N  Kill the command (whole tree) after N ms total, exit 124.\n"
+            "               Default: none, but a buffered run dies after 60 s of\n"
+            "               silence (--stream: 24 h). With --timeout, only N counts.\n";
     }
 
     int run(const std::vector<std::string>& args) override {
@@ -173,10 +175,11 @@ public:
             txn_wrap = true;
             eff_args.erase(eff_args.begin());
             if (eff_args.empty()) { std::cerr << "icmg run --txn: requires <command>\n"; return 1; }
-            if (txn::begin() != 0) return 1;
         }
 
         RunArgs ra = parseRunArgs(eff_args);   // v1.70.0 #178: leading-flag-only + "--" passthrough
+        if (!ra.error.empty()) { std::cerr << "icmg run: " << ra.error << "\n"; return 2; }
+        if (txn_wrap && txn::begin() != 0) return 1;   // only once the args are valid
         bool raw = ra.raw, json_out = ra.json_out, dry_run = ra.dry_run,
              stream = ra.stream, yes = ra.yes, ultra = ra.ultra,
              no_delta = ra.no_delta, last_full = ra.last_full, no_tier = ra.no_tier;
@@ -242,7 +245,7 @@ public:
         }
 
         int rc = executor.runFiltered(command, raw, json_out, dry_run, stream, ultra,
-                                      no_delta, last_full, no_tier, nano, gist);
+                                      no_delta, last_full, no_tier, nano, gist, ra.timeout_ms);
         if (txn_wrap) txn::showDiff();   // v2.26.0: surface the change set
         return rc;
     }
