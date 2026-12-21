@@ -1,6 +1,7 @@
 #include "exec_utils.hpp"
 #include "msys_quote.hpp"
 #include "win_utf8.hpp"
+#include "exec_wait.hpp"
 #include <stdexcept>
 #include <chrono>
 #include <array>
@@ -24,11 +25,6 @@ extern char** environ;
 namespace icmg::core {
 
 namespace {
-    auto now_ms() {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
-    }
-
     thread_local ExecChunkFn t_chunk_sink;
 
     // Append a stdout chunk to `out` and forward it to the live sink, if any.
@@ -62,7 +58,7 @@ std::string resolveOnPath(const std::string& program) {
 }
 
 static ExecResult safeExecWin(const std::vector<std::string>& argv,
-                               bool merge_stderr, int timeout_ms) {
+                               bool merge_stderr, int timeout_ms, int wall_ms) {
     ExecResult result;
     if (argv.empty()) { result.exit_code = -1; return result; }
 
@@ -100,7 +96,7 @@ static ExecResult safeExecWin(const std::vector<std::string>& argv,
                 }
                 sh_cmd += '\'';
             }
-            return safeExecShell(sh_cmd, merge_stderr, timeout_ms);
+            return safeExecShell(sh_cmd, merge_stderr, timeout_ms, wall_ms);
         }
     }
 
@@ -114,48 +110,18 @@ static ExecResult safeExecWin(const std::vector<std::string>& argv,
     resolved[0] = resolveOnPath(argv[0]);
     std::string cmd = buildChildCmdline(resolved);
 
-    SECURITY_ATTRIBUTES sa{};
-    sa.nLength = sizeof(sa);
-    sa.bInheritHandle = TRUE;
-
-    HANDLE hOutR, hOutW, hErrR, hErrW;
-    CreatePipe(&hOutR, &hOutW, &sa, 0);
-    SetHandleInformation(hOutR, HANDLE_FLAG_INHERIT, 0);
-
-    if (merge_stderr) {
-        hErrR = nullptr;
-        DuplicateHandle(GetCurrentProcess(), hOutW, GetCurrentProcess(),
-                        &hErrW, 0, TRUE, DUPLICATE_SAME_ACCESS);
-    } else {
-        CreatePipe(&hErrR, &hErrW, &sa, 0);
-        SetHandleInformation(hErrR, HANDLE_FLAG_INHERIT, 0);
-    }
-
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.hStdOutput = hOutW;
-    si.hStdError  = hErrW;
-    si.hStdInput  = GetStdHandle(STD_INPUT_HANDLE);
-    si.dwFlags    = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-
-    PROCESS_INFORMATION pi{};
-    auto t0 = now_ms();
-
     // #285: wide spawn -- cmd is UTF-8, CreateProcessA would re-encode it
     // through the ANSI code page and mangle anything outside it.
     std::wstring cmdBuf = utf8ToWide(cmd);
-
-    bool ok = CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr,
-                              TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
-                              &si, &pi);
-    CloseHandle(hOutW);
-    CloseHandle(hErrW);
+    // #324: drain + bounded wait + tree kill live in exec_wait::runWin.
+    DWORD create_err = 0;
+    bool ok = exec_wait::runWin(nullptr, cmdBuf.data(), nullptr, 0, merge_stderr,
+                                {timeout_ms, wall_ms},
+                                [&](const char* d, size_t n) { takeChunk(result.out, d, n); },
+                                result, &create_err);
 
     if (!ok) {
-        DWORD err = GetLastError();
-        CloseHandle(hOutR);
-        if (!merge_stderr) CloseHandle(hErrR);
+        DWORD err = create_err;
         // ERROR_FILE_NOT_FOUND (2) for bare commands → likely MSYS builtin
         // (`find`, `grep`, `awk`) or .cmd/.bat shim (`pnpm.cmd`, `npx.cmd`,
         // `yarn.cmd`) which CreateProcess cannot launch directly. Retry via
@@ -179,40 +145,19 @@ static ExecResult safeExecWin(const std::vector<std::string>& argv,
                 }
                 sh_cmd += '\'';
             }
-            return safeExecShell(sh_cmd, merge_stderr, timeout_ms);
+            return safeExecShell(sh_cmd, merge_stderr, timeout_ms, wall_ms);
         }
         result.exit_code = -1;
         result.err = "CreateProcess failed: " + std::to_string(err);
         return result;
     }
 
-    // Read stdout
-    std::array<char, 4096> buf;
-    DWORD bytes;
-    while (ReadFile(hOutR, buf.data(), (DWORD)buf.size(), &bytes, nullptr) && bytes)
-        takeChunk(result.out, buf.data(), bytes);
-
-    if (!merge_stderr) {
-        while (ReadFile(hErrR, buf.data(), (DWORD)buf.size(), &bytes, nullptr) && bytes)
-            result.err.append(buf.data(), bytes);
-        CloseHandle(hErrR);
-    }
-    CloseHandle(hOutR);
-
-    WaitForSingleObject(pi.hProcess, (DWORD)timeout_ms);
-    DWORD exit_code = 0;
-    GetExitCodeProcess(pi.hProcess, &exit_code);
-    result.exit_code = (int)exit_code;
-    result.duration_ms = now_ms() - t0;
-
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
     return result;
 }
 
 ExecResult safeExec(const std::vector<std::string>& argv,
-                    bool merge_stderr, int timeout_ms) {
-    return safeExecWin(argv, merge_stderr, timeout_ms);
+                    bool merge_stderr, int timeout_ms, int wall_ms) {
+    return safeExecWin(argv, merge_stderr, timeout_ms, wall_ms);
 }
 
 #else // Unix
@@ -220,7 +165,7 @@ ExecResult safeExec(const std::vector<std::string>& argv,
 std::string resolveOnPath(const std::string& program) { return program; }
 
 ExecResult safeExec(const std::vector<std::string>& argv,
-                    bool merge_stderr, int timeout_ms) {
+                    bool merge_stderr, int timeout_ms, int wall_ms) {
     ExecResult result;
     if (argv.empty()) return result;
 
@@ -230,7 +175,6 @@ ExecResult safeExec(const std::vector<std::string>& argv,
         if (pipe(err_pipe) != 0) { result.exit_code = -1; return result; }
     }
 
-    auto t0 = now_ms();
     pid_t pid;
 
     posix_spawn_file_actions_t fa;
@@ -267,36 +211,11 @@ ExecResult safeExec(const std::vector<std::string>& argv,
         return result;
     }
 
-    // Read with poll
-    std::array<char, 4096> buf;
-    struct pollfd fds[2];
-    int nfds = 1;
-    fds[0] = {out_pipe[0], POLLIN, 0};
-    if (!merge_stderr) { fds[1] = {err_pipe[0], POLLIN, 0}; nfds = 2; }
-
-    bool out_done = false, err_done = merge_stderr;
-    while (!out_done || !err_done) {
-        int r = poll(fds, nfds, timeout_ms);
-        if (r <= 0) break;
-        if (fds[0].revents & (POLLIN | POLLHUP)) {
-            ssize_t n = read(out_pipe[0], buf.data(), buf.size());
-            if (n <= 0) out_done = true;
-            else takeChunk(result.out, buf.data(), (size_t)n);
-        }
-        if (!merge_stderr && (fds[1].revents & (POLLIN | POLLHUP))) {
-            ssize_t n = read(err_pipe[0], buf.data(), buf.size());
-            if (n <= 0) err_done = true;
-            else result.err.append(buf.data(), n);
-        }
-    }
-
-    close(out_pipe[0]);
-    if (!merge_stderr) close(err_pipe[0]);
-
-    int status = 0;
-    waitpid(pid, &status, 0);
-    result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-    result.duration_ms = now_ms() - t0;
+    // #324: drain + bounded wait + kill-on-expiry live in exec_wait.
+    exec_wait::drainAndReap((int)pid, out_pipe[0], merge_stderr ? -1 : err_pipe[0],
+                            {timeout_ms, wall_ms},
+                            [&](const char* d, size_t n) { takeChunk(result.out, d, n); },
+                            result);
     return result;
 }
 
@@ -307,7 +226,8 @@ ExecResult safeExec(const std::vector<std::string>& argv,
 // Needed for `icmg parallel --task "<cmd>"` etc. where the command string is
 // a full shell line (paths-with-spaces, pipes, &&) that must NOT be re-tokenized.
 // ---------------------------------------------------------------------------
-ExecResult safeExecShell(const std::string& cmd_line, bool merge_stderr, int timeout_ms) {
+ExecResult safeExecShell(const std::string& cmd_line, bool merge_stderr, int timeout_ms,
+                         int wall_ms) {
 #ifdef _WIN32
     ExecResult result;
     if (cmd_line.empty()) { result.exit_code = -1; return result; }
@@ -446,32 +366,6 @@ ExecResult safeExecShell(const std::string& cmd_line, bool merge_stderr, int tim
             full_cmd = "\"" + s_shell + "\" -NoProfile -NonInteractive -Command \"" + esc + "\"";        }
     }
 
-    SECURITY_ATTRIBUTES sa{};
-    sa.nLength = sizeof(sa);
-    sa.bInheritHandle = TRUE;
-
-    HANDLE hOutR, hOutW, hErrR = nullptr, hErrW;
-    CreatePipe(&hOutR, &hOutW, &sa, 0);
-    SetHandleInformation(hOutR, HANDLE_FLAG_INHERIT, 0);
-    if (merge_stderr) {
-        DuplicateHandle(GetCurrentProcess(), hOutW, GetCurrentProcess(),
-                        &hErrW, 0, TRUE, DUPLICATE_SAME_ACCESS);
-    } else {
-        CreatePipe(&hErrR, &hErrW, &sa, 0);
-        SetHandleInformation(hErrR, HANDLE_FLAG_INHERIT, 0);
-    }
-
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.hStdOutput = hOutW;
-    si.hStdError  = hErrW;
-    si.hStdInput  = GetStdHandle(STD_INPUT_HANDLE);
-    si.dwFlags    = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-
-    PROCESS_INFORMATION pi{};
-    auto t0 = now_ms();
-
     std::wstring cmdBuf = utf8ToWide(full_cmd);  // #285: wide spawn
 
     // When use_direct: pass app_name as lpApplicationName so Windows skips
@@ -480,46 +374,21 @@ ExecResult safeExecShell(const std::string& cmd_line, bool merge_stderr, int tim
     LPCWSTR lp_app = use_direct ? wapp.c_str() : nullptr;
     // Per-spawn env block (bash branch sets ICMG_BASH_CMD); nullptr = inherit.
     LPVOID lp_env = child_env.empty() ? nullptr : (LPVOID)child_env.data();
-    bool ok = CreateProcessW(lp_app, cmdBuf.data(), nullptr, nullptr,
-                              TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, lp_env, nullptr,
-                              &si, &pi);
-    CloseHandle(hOutW);
-    CloseHandle(hErrW);
-
+    // #324: bounded drain; a timeout kills the whole shell tree (job object).
+    DWORD create_err = 0;
+    bool ok = exec_wait::runWin(lp_app, cmdBuf.data(), lp_env, CREATE_UNICODE_ENVIRONMENT,
+                                merge_stderr, {timeout_ms, wall_ms},
+                                [&](const char* d, size_t n) { takeChunk(result.out, d, n); },
+                                result, &create_err);
     if (!ok) {
         result.exit_code = -1;
-        result.err = "CreateProcess failed: " + std::to_string(GetLastError());
-        CloseHandle(hOutR);
-        if (!merge_stderr) CloseHandle(hErrR);
-        return result;
+        result.err = "CreateProcess failed: " + std::to_string(create_err);
     }
-
-    // init_cmd.cpp background imports now use CreateProcessA(bInheritHandles=FALSE),
-    // so no grandchild inherits this pipe. Original ReadFile loop restored.
-    std::array<char, 4096> buf;
-    DWORD bytes;
-    while (ReadFile(hOutR, buf.data(), (DWORD)buf.size(), &bytes, nullptr) && bytes)
-        takeChunk(result.out, buf.data(), bytes);
-    if (!merge_stderr) {
-        while (ReadFile(hErrR, buf.data(), (DWORD)buf.size(), &bytes, nullptr) && bytes)
-            result.err.append(buf.data(), bytes);
-        CloseHandle(hErrR);
-    }
-    CloseHandle(hOutR);
-
-    WaitForSingleObject(pi.hProcess, (DWORD)timeout_ms);
-    DWORD exit_code = 0;
-    GetExitCodeProcess(pi.hProcess, &exit_code);
-    result.exit_code = (int)exit_code;
-    result.duration_ms = now_ms() - t0;
-
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
     return result;
 #else
     // POSIX: argv-style is already correct (sh -c receives the whole string
     // as a single argument). Reuse safeExec.
-    return safeExec({"/bin/sh", "-c", cmd_line}, merge_stderr, timeout_ms);
+    return safeExec({"/bin/sh", "-c", cmd_line}, merge_stderr, timeout_ms, wall_ms);
 #endif
 }
 

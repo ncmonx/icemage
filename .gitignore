@@ -101,3 +101,7 @@ build-msvc-full/
 # Python bytecode (multimodal sidecar)
 __pycache__/
 *.pyc
+
+# icmg init / emit-agents-md: refreshed template kept beside an edited AGENTS.md (v2.34.7+)
+AGENTS.md.icmg-new
+AGENTS.md.icmg-bak

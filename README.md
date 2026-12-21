@@ -86,6 +86,7 @@ The AI keeps its full intelligence. Your wallet keeps more of its money.
 
 ## ✨ What's new
 
+- **v2.34.9** — **A stuck service task no longer freezes icmg.** Each `icmg service` task runs as a time-limited child that is killed on timeout, and command timeouts now actually stop the command (the whole process tree on Windows).
 - **v2.34.8** — **`emit-agents-md` keeps your edits too.** It shares init's AGENTS.md block rules: edited blocks are kept, and init's full routing table is never swapped for the short one.
 - **v2.34.7** — **`icmg init` / `update` keep your AGENTS.md edits.** The routing and command blocks follow the hook rules: edited blocks are kept (refresh lands in `AGENTS.md.icmg-new`), pristine ones upgrade, and refreshes stop adding blank lines.
 - **v2.34.6** — **Leash allowlist guard stops crying wolf.** It blocks writes to the user-only allowlist (redirects, writers, variables, xargs, read loops, globs) instead of any command that merely mentions the file, such as a PR body.

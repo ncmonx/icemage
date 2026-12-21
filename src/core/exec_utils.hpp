@@ -7,11 +7,15 @@
 
 namespace icmg::core {
 
+// exit_code of a child killed because a limit fired (GNU timeout's 124).
+inline constexpr int kExecTimeoutExit = 124;
+
 struct ExecResult {
     std::string out;
     std::string err;
     int         exit_code   = -1;
     int64_t     duration_ms = 0;
+    bool        timed_out   = false;  // #324: a limit fired and the child was killed
 };
 
 // Resolve a bare program name (no `/` or `\\`) the way the user's shell does:
@@ -44,9 +48,18 @@ private:
 // Safe command execution — argv array, NO shell intermediary.
 // On Windows: uses CreateProcess. On Unix: uses posix_spawn/fork+execvp.
 // Never passes argv through system() or popen(string).
+//
+// Limits (#324, enforced on every platform; see core/exec_wait.hpp):
+//   timeout_ms  max SILENCE -- no stdout/stderr byte for this long kills the
+//               child (Windows: its whole tree). <= 0 = no limit.
+//   wall_ms     max total runtime, output or not. <= 0 (default) = no limit.
+// Limits stop counting once the direct child exits; a background grandchild
+// still holding the pipe is left alone. On a kill: timed_out = true,
+// exit_code = kExecTimeoutExit, and err ends with a one-line note.
 ExecResult safeExec(const std::vector<std::string>& argv,
                     bool merge_stderr = false,
-                    int timeout_ms    = 30000);
+                    int timeout_ms    = 30000,
+                    int wall_ms       = 0);
 
 // Shell command execution — pass-through via /bin/sh -c (Unix) or cmd.exe /s /c (Win).
 // Use ONLY when running a user-supplied command string with shell features
@@ -55,9 +68,11 @@ ExecResult safeExec(const std::vector<std::string>& argv,
 //
 // Security: cmd_line is run through the shell — caller is responsible for
 // trusting / sanitizing the input. Never pass external user input here.
+// Same timeout_ms / wall_ms contract as safeExec.
 ExecResult safeExecShell(const std::string& cmd_line,
                          bool merge_stderr = false,
-                         int timeout_ms    = 30000);
+                         int timeout_ms    = 30000,
+                         int wall_ms       = 0);
 
 // M10: curl binary name. On Windows under PowerShell, bare  is an alias
 // M10: curl binary name. On Windows under PowerShell, bare `curl` is an alias

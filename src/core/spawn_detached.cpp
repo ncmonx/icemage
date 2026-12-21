@@ -24,10 +24,17 @@ bool spawnDetached(const std::vector<std::string>& argv) {
     buf.push_back(0);
     STARTUPINFOA si{}; si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
+    // #324: leave the caller's job object (safeExec puts children in one so a
+    // timeout can kill the tree) -- a detached daemon must outlive that kill.
+    // A job that forbids breakaway rejects the flag; retry without it.
+    const DWORD base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
     BOOL ok = icmg::core::createProcessUtf8(
         nullptr, buf.data(), nullptr, nullptr, FALSE,
-        DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
-        nullptr, nullptr, &si, &pi);
+        base | CREATE_BREAKAWAY_FROM_JOB, nullptr, nullptr, &si, &pi);
+    if (!ok && GetLastError() == ERROR_ACCESS_DENIED)
+        ok = icmg::core::createProcessUtf8(
+            nullptr, buf.data(), nullptr, nullptr, FALSE,
+            base, nullptr, nullptr, &si, &pi);
     if (!ok) return false;
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
