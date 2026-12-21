@@ -21,6 +21,7 @@
 #include "../../core/service_loop.hpp"
 #include "../../core/service_install.hpp"
 #include "../../core/exec_utils.hpp"
+#include "../../core/spawn_detached.hpp"   // v2.34.11: handle-free service spawn
 
 #include <nlohmann/json.hpp>
 #include <cstdlib>
@@ -114,13 +115,16 @@ private:
             }
         }
 
-        // Spawn `icmg service run` as detached background process.
-#ifdef _WIN32
-        std::string cmd = "MSYS_NO_PATHCONV=1 cmd /c start \"\" /B icmg service run";
-#else
-        std::string cmd = "(icmg service run &)";
-#endif
-        (void)core::safeExecShell(cmd, false, 2000);
+        // Spawn THIS binary's `service run` fully detached. v2.34.11: was
+        // `cmd /c start /B icmg service run` via safeExecShell, which (a) let
+        // the service inherit our stdio + the capture pipe, so a piped caller
+        // (`icmg service start | cat`, agent shells) waited until the service
+        // died, (b) put it in safeExec's job, so the 2 s silence kill could
+        // take the fresh service down, and (c) ran whatever `icmg` was on PATH.
+        if (!core::spawnDetached({core::selfExePath(), "service", "run"})) {
+            std::cerr << "icmg service: spawn failed\n";
+            return 1;
+        }
         std::cout << "icmg service: spawn requested\n";
         return 0;
     }
