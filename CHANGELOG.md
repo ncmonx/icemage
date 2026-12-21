@@ -4,6 +4,17 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.11
+
+**`icmg service start` returns at once, even when its output is piped.**
+
+- It launched the service through `cmd /c start /B icmg service run`, so the
+  service inherited the caller's stdio and capture pipe: a piped caller
+  (`icmg service start | cat`, agent shells) hung until the service died. The
+  new service also sat in the launcher's job, where the 2 s silence limit
+  could kill it, and it ran whatever `icmg` was first on PATH. It now starts
+  this binary fully detached (no inherited handles, outside the job).
+
 ## v2.34.10
 
 **`icmg run --timeout` works, and `icmg parallel` stops killing quiet tasks.**

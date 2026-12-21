@@ -86,6 +86,7 @@ The AI keeps its full intelligence. Your wallet keeps more of its money.
 
 ## ✨ What's new
 
+- **v2.34.11** — **`icmg service start` no longer hangs a piped caller.** The service now starts fully detached from this binary instead of through `cmd /c start`.
 - **v2.34.10** — **`icmg run --timeout N` works.** The documented flag was never parsed; now it kills the command tree after N ms (exit 124). `icmg parallel --timeout-ms` is a wall limit with no default, so quiet builds under `verify` are no longer killed after 60 s.
 - **v2.34.9** — **A stuck service task no longer freezes icmg.** Each `icmg service` task runs as a time-limited child that is killed on timeout, and command timeouts now actually stop the command (the whole process tree on Windows).
 - **v2.34.8** — **`emit-agents-md` keeps your edits too.** It shares init's AGENTS.md block rules: edited blocks are kept, and init's full routing table is never swapped for the short one.
