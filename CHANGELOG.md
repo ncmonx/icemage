@@ -4,6 +4,16 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.34.13
+
+**A command child is in its kill-on-close job from the moment it exists (#330).**
+
+- v2.34.12 put the child in the job right after creating it, which left a
+  window of a few microseconds where a parent killed at exactly that moment
+  could still orphan a suspended child. On Windows 10+ the child is now
+  created already inside the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`), so that
+  window is gone. Older Windows keeps the previous create-then-assign path.
+
 ## v2.34.12
 
 **No more suspended `git config user.email` processes (#328).**

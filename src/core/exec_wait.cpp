@@ -5,6 +5,7 @@
 #include <array>
 #include <chrono>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #  define WIN32_LEAN_AND_MEAN
@@ -73,6 +74,84 @@ bool releaseKillOnClose(void* job) {
     return job && setJobLimits((HANDLE)job, JOB_OBJECT_LIMIT_BREAKAWAY_OK);
 }
 
+namespace {
+// PROC_THREAD_ATTRIBUTE_JOB_LIST = ProcThreadAttributeValue(13, input).
+// winbase.h only defines it for _WIN32_WINNT >= 0x0A00; the build targets
+// 0x0601, so spell it out. Runtime support is Windows 10 / Server 2016+.
+constexpr DWORD_PTR kAttrJobList = 0x0002000D;
+
+// Attempt the atomic path: the child is created already inside `job`.
+// Returns false (GetLastError set) when the attribute list cannot be built
+// or CreateProcessW fails.
+bool createWithJobList(const wchar_t* app, wchar_t* cmd, void* env, DWORD flags,
+                       HANDLE job, const STARTUPINFOW& base, PROCESS_INFORMATION& pi) {
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    if (size == 0) return false;
+    std::vector<unsigned char> buf(size);
+    auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buf.data());
+    if (!InitializeProcThreadAttributeList(attrs, 1, 0, &size)) return false;
+    HANDLE jobs[1] = {job};
+    bool ok = UpdateProcThreadAttribute(attrs, 0, kAttrJobList, jobs, sizeof(jobs),
+                                        nullptr, nullptr) != 0;
+    if (ok) {
+        STARTUPINFOEXW six{};
+        six.StartupInfo    = base;
+        six.StartupInfo.cb = sizeof(six);
+        six.lpAttributeList = attrs;
+        ok = CreateProcessW(app, cmd, nullptr, nullptr, TRUE,
+                            flags | EXTENDED_STARTUPINFO_PRESENT, env, nullptr,
+                            &six.StartupInfo, &pi) != 0;
+    }
+    const DWORD err = GetLastError();
+    DeleteProcThreadAttributeList(attrs);
+    SetLastError(err);
+    return ok;
+}
+
+// Errors that mean "this Windows does not know the attribute" -> fall back.
+// Anything else (file not found, access denied) is a real failure: retrying
+// without the attribute would fail the same way.
+bool jobListUnsupported(DWORD err) {
+    return err == ERROR_INVALID_PARAMETER || err == ERROR_NOT_SUPPORTED ||
+           err == ERROR_CALL_NOT_IMPLEMENTED;
+}
+}  // namespace
+
+bool createSuspendedInJob(const wchar_t* app, wchar_t* cmd, void* env,
+                          unsigned long flags, void* job, const void* startup,
+                          SuspendedChild& out, unsigned long* create_err) {
+    const auto& si = *static_cast<const STARTUPINFOW*>(startup);
+    const DWORD cflags = CREATE_SUSPENDED | (DWORD)flags;
+    PROCESS_INFORMATION pi{};
+    out = SuspendedChild{};
+
+    // #330: atomic -- no instant where the suspended child exists outside the
+    // kill-on-close job, so even a parent killed right after CreateProcessW
+    // cannot leave it orphaned.
+    if (job && createWithJobList(app, cmd, env, cflags, (HANDLE)job, si, pi)) {
+        out.atomic = out.in_job = true;
+    } else {
+        const DWORD err = job ? GetLastError() : ERROR_NOT_SUPPORTED;
+        if (job && !jobListUnsupported(err)) {
+            if (create_err) *create_err = err;
+            return false;
+        }
+        // Pre-Windows-10 / no job: create, then assign (the #328 path).
+        STARTUPINFOW plain = si;
+        if (!CreateProcessW(app, cmd, nullptr, nullptr, TRUE, cflags, env,
+                            nullptr, &plain, &pi)) {
+            if (create_err) *create_err = GetLastError();
+            return false;
+        }
+        out.in_job = job && AssignProcessToJobObject((HANDLE)job, pi.hProcess);
+    }
+    out.process = pi.hProcess;
+    out.thread  = pi.hThread;
+    out.pid     = pi.dwProcessId;
+    return true;
+}
+
 bool runWin(const wchar_t* app, wchar_t* cmd, void* env, unsigned long flags,
             bool merge_stderr, Limits lim, const OutFn& on_out,
             ExecResult& r, unsigned long* create_err) {
@@ -102,24 +181,27 @@ bool runWin(const wchar_t* app, wchar_t* cmd, void* env, unsigned long flags,
     // The job lets a timeout kill the whole tree (cmd.exe / bash -> the real
     // worker). BREAKAWAY_OK: spawnDetached() daemons leave the job, so they
     // survive both a normal finish and a kill. #328: kill-on-close only while
-    // the child is suspended (see createExecJob in exec_wait.hpp).
+    // the child is suspended (see createExecJob in exec_wait.hpp). #330: the
+    // child is born inside the job (createSuspendedInJob).
     HANDLE job = (HANDLE)createExecJob();
 
-    PROCESS_INFORMATION pi{};
+    SuspendedChild child;
     const int64_t t0 = nowMs();
-    BOOL ok = CreateProcessW(app, cmd, nullptr, nullptr, TRUE,
-                             CREATE_NO_WINDOW | CREATE_SUSPENDED | flags,
-                             env, nullptr, &si, &pi);
+    const bool ok = createSuspendedInJob(app, cmd, env, CREATE_NO_WINDOW | flags,
+                                         job, &si, child, create_err);
     CloseHandle(hOutW);
     CloseHandle(hErrW);
     if (!ok) {
-        if (create_err) *create_err = GetLastError();
         CloseHandle(hOutR);
         if (hErrR) CloseHandle(hErrR);
         if (job) CloseHandle(job);
         return false;
     }
-    const bool in_job = job && AssignProcessToJobObject(job, pi.hProcess);
+    PROCESS_INFORMATION pi{};
+    pi.hProcess    = (HANDLE)child.process;
+    pi.hThread     = (HANDLE)child.thread;
+    pi.dwProcessId = child.pid;
+    const bool in_job = child.in_job;
     ResumeThread(pi.hThread);
     if (in_job) releaseKillOnClose(job);   // #328: running now
 
