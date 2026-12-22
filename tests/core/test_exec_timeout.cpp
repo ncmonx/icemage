@@ -271,4 +271,44 @@ TEST("exec job #328: after release, closing the job leaves a running child alive
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     ASSERT_EQ((long)w, (long)WAIT_TIMEOUT);
 }
+
+// #330: the child is born inside the job -- already a member while still
+// suspended, before anyone calls AssignProcessToJobObject.
+TEST("exec job #330: suspended child is in the job right after creation") {
+    HANDLE job = (HANDLE)icmg::core::exec_wait::createExecJob();
+    ASSERT_TRUE(job != nullptr);
+    wchar_t cmd[] = L"ping -n 30 127.0.0.72";
+    STARTUPINFOW si{}; si.cb = sizeof(si);
+    icmg::core::exec_wait::SuspendedChild c;
+    unsigned long err = 0;
+    ASSERT_TRUE(icmg::core::exec_wait::createSuspendedInJob(
+        nullptr, cmd, nullptr, CREATE_NO_WINDOW, job, &si, c, &err));
+    BOOL member = FALSE;
+    IsProcessInJob((HANDLE)c.process, job, &member);
+    const bool atomic = c.atomic, in_job = c.in_job;
+    CloseHandle(job);   // kill-on-close takes the suspended child down
+    DWORD w = WaitForSingleObject((HANDLE)c.process, 5000);
+    if (w != WAIT_OBJECT_0) TerminateProcess((HANDLE)c.process, 1);
+    CloseHandle((HANDLE)c.thread); CloseHandle((HANDLE)c.process);
+    ASSERT_TRUE(atomic);          // Windows 10+: JOB_LIST path taken
+    ASSERT_TRUE(in_job);
+    ASSERT_TRUE(member != FALSE);
+    ASSERT_EQ((long)w, (long)WAIT_OBJECT_0);
+}
+
+// #330: a bad command fails cleanly (no fallback retry, error reported).
+TEST("exec job #330: missing program reports the create error") {
+    HANDLE job = (HANDLE)icmg::core::exec_wait::createExecJob();
+    ASSERT_TRUE(job != nullptr);
+    wchar_t cmd[] = L"icmg-no-such-program-330.exe";
+    STARTUPINFOW si{}; si.cb = sizeof(si);
+    icmg::core::exec_wait::SuspendedChild c;
+    unsigned long err = 0;
+    const bool ok = icmg::core::exec_wait::createSuspendedInJob(
+        nullptr, cmd, nullptr, CREATE_NO_WINDOW, job, &si, c, &err);
+    CloseHandle(job);
+    ASSERT_TRUE(!ok);
+    ASSERT_EQ((long)err, (long)ERROR_FILE_NOT_FOUND);
+    ASSERT_TRUE(c.process == nullptr);
+}
 #endif

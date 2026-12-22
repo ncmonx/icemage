@@ -61,6 +61,26 @@ using OutFn = std::function<void(const char* data, size_t n)>;
 void* createExecJob();
 bool  releaseKillOnClose(void* job);
 
+// #330: a child created suspended and inside `job`. Handles are HANDLE.
+struct SuspendedChild {
+    void*         process = nullptr;
+    void*         thread  = nullptr;
+    unsigned long pid     = 0;
+    bool          in_job  = false;  // the child is in `job`
+    bool          atomic  = false;  // ...and was born there (JOB_LIST path)
+};
+
+// CreateProcessW(CREATE_SUSPENDED | flags) with handle inheritance on, with
+// the child put into `job` AT CREATION via PROC_THREAD_ATTRIBUTE_JOB_LIST
+// (Windows 10+), so no instant exists where a suspended child sits outside
+// the kill-on-close job. Where the attribute is unsupported, or `job` is
+// null, falls back to create + AssignProcessToJobObject. `startup` is a
+// const STARTUPINFOW*. The caller resumes the thread and closes both handles.
+// Returns false when creation fails (*create_err = GetLastError()).
+bool createSuspendedInJob(const wchar_t* app, wchar_t* cmd, void* env,
+                          unsigned long flags, void* job, const void* startup,
+                          SuspendedChild& out, unsigned long* create_err);
+
 // Spawn `cmd` (wide, mutable, as CreateProcessW wants) suspended inside a
 // fresh job object, drain both pipes, enforce `lim`. `app` / `env` may be
 // null; `flags` are extra CreateProcess flags. Returns false when
