@@ -49,7 +49,8 @@ public:
 
   // Same result as invalidate() + fit(corpus) + rank(query, corpus, limit),
   // but each note is tokenized once instead of three times and only the
-  // returned notes are copied. Neither reads nor changes the fitted state.
+  // returned notes are copied. Scores may differ in the last digit (rounding).
+  // Neither reads nor changes the fitted state.
   std::vector<MemoryNode> rankFresh(const std::string& query,
                                     const std::vector<MemoryNode>& corpus,
                                     int limit = 10) const;

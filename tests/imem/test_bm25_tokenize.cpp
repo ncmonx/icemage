@@ -6,6 +6,8 @@
 #include "../../src/imem/memory_store.hpp"
 #include "../../src/imem/scorer.hpp"
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 
 using namespace icmg::imem;
@@ -76,8 +78,18 @@ TEST("bm25-tokenize: word tokenizer is the default, legacy only via env") {
     ASSERT_TRUE(legacyEmpty);
 }
 
-// v2.35: rankFresh tokenizes each note once. It must return exactly what
-// fit() + rank() return, in both tokenizer modes.
+// "" when equal up to rounding, else both values. Compilers may round the same
+// formula differently in two functions (e.g. FMA), which moves the last digit.
+static std::string scoreDiff(double got, double want) {
+    constexpr double kMaxRelDiff = 1e-12;
+    if (std::fabs(got - want) <= kMaxRelDiff * std::fabs(want)) return "";
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "got %.17g want %.17g", got, want);
+    return buf;
+}
+
+// v2.35: rankFresh tokenizes each note once. It must return the same notes in
+// the same order as fit() + rank(), in both tokenizer modes.
 static void checkRankFreshParity() {
     static const char* words[] = {"graph", "recall", "timeout", "Scanner", "the", "memory",
                                   "build", "x", "should", "kucing", "caf\xC3\xA9", "node-id"};
@@ -108,8 +120,8 @@ static void checkRankFreshParity() {
             ASSERT_EQ(got.size(), want.size());
             for (size_t i = 0; i < got.size(); ++i) {
                 ASSERT_EQ(got[i].id, want[i].id);
-                ASSERT_TRUE(got[i].score == want[i].score);
-                ASSERT_TRUE(got[i].bm25_score == want[i].bm25_score);
+                ASSERT_EQ(scoreDiff(got[i].score, want[i].score), std::string());
+                ASSERT_EQ(scoreDiff(got[i].bm25_score, want[i].bm25_score), std::string());
                 ASSERT_TRUE(got[i].content == want[i].content);
             }
         }
