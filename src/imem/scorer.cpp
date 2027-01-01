@@ -65,8 +65,17 @@ void Scorer::fit(const std::vector<MemoryNode>& corpus) {
 double Scorer::idf(const std::string& term) const {
     auto it = df_.find(term);
     int df = (it == df_.end()) ? 0 : it->second;
-    // Smoothed IDF: log((N+1)/(df+1) + 1)
-    return std::log(static_cast<double>(N_ + 1) / (df + 1) + 1.0);
+    return idfOf(N_, df);
+}
+
+// Smoothed IDF: log((N+1)/(df+1) + 1)
+double Scorer::idfOf(int n_docs, int df) {
+    return std::log(static_cast<double>(n_docs + 1) / (df + 1) + 1.0);
+}
+
+double Scorer::termScore(double tf, double idf, double dl, double avgdl) {
+    const double len_norm = k1_ * (1.0 - b_ + b_ * (avgdl > 0 ? dl / avgdl : 1.0));
+    return idf * (tf * (k1_ + 1.0)) / (tf + len_norm);
 }
 
 double Scorer::bm25(const std::string& query, const MemoryNode& node) const {
@@ -78,22 +87,11 @@ double Scorer::bm25(const std::string& query, const MemoryNode& node) const {
     std::unordered_map<std::string, int> tf_map;
     for (auto& t : d_tokens) tf_map[t]++;
 
-    // v1.64 T1: hoist loop-invariants out of the per-query-token loop.
-    // The doc-length normalization term and (k1+1) do not depend on the
-    // query token, so compute them once instead of every iteration.
-    // Result is bit-identical to the prior form (same operations, fewer
-    // times) — verified by parity test.
-    const double len_norm = k1_ * (1.0 - b_ + b_ * (avgdl_ > 0 ? dl / avgdl_ : 1.0));
-    const double k1p1     = k1_ + 1.0;
-
     double score = 0.0;
     for (auto& qt : q_tokens) {
         auto it = tf_map.find(qt);
         if (it == tf_map.end()) continue;
-        double tf = static_cast<double>(it->second);
-        double idf_val = idf(qt);
-        double denom = tf + len_norm;
-        score += idf_val * (tf * k1p1) / denom;
+        score += termScore(it->second, idf(qt), dl, avgdl_);
     }
     return score;
 }
@@ -210,8 +208,22 @@ double Scorer::score(const std::string& query, const MemoryNode& node) const {
 
 Scorer::ScoreDetail Scorer::scoreDetailed(const std::string& query,
                                            const MemoryNode& node) const {
+    ScoreDetail d = withBm25(bm25(query, node), node);
+
+    // Matched tokens
+    auto q_tokens = tokenize(query);
+    auto d_tokens = tokenize(document(node));
+    std::sort(d_tokens.begin(), d_tokens.end());
+    for (auto& qt : q_tokens) {
+        if (std::binary_search(d_tokens.begin(), d_tokens.end(), qt))
+            d.matched_tokens.push_back(qt);
+    }
+    return d;
+}
+
+Scorer::ScoreDetail Scorer::withBm25(double bm25, const MemoryNode& node) const {
     ScoreDetail d;
-    d.bm25           = bm25(query, node);
+    d.bm25           = bm25;
     if (actrRecencyFromEnv()) {
         // 2026-11-11 opt-in: ACT-R base-level activation folds recency AND
         // use count into one power-law multiplier (actr_activation.hpp).
@@ -239,31 +251,106 @@ Scorer::ScoreDetail Scorer::scoreDetailed(const std::string& query,
 
     d.total = d.bm25 * d.recency * d.freq * d.importance_mult
             * node.feedback_bias * age_mult * pin_mult;
+    return d;
+}
 
-    // Matched tokens
-    auto q_tokens = tokenize(query);
-    auto d_tokens = tokenize(document(node));
-    std::sort(d_tokens.begin(), d_tokens.end());
-    for (auto& qt : q_tokens) {
-        if (std::binary_search(d_tokens.begin(), d_tokens.end(), qt))
-            d.matched_tokens.push_back(qt);
+std::vector<MemoryNode> Scorer::rankFresh(const std::string& query,
+                                          const std::vector<MemoryNode>& corpus,
+                                          int limit) const {
+    const auto q_tokens = tokenize(query);
+    if (q_tokens.empty() || corpus.empty() || limit <= 0) return {};
+
+    // Distinct query words; q_slot keeps the repeats, which count twice in rank().
+    std::vector<std::string> terms;
+    std::vector<size_t> q_slot;
+    for (const auto& t : q_tokens) {
+        size_t k = std::find(terms.begin(), terms.end(), t) - terms.begin();
+        if (k == terms.size()) terms.push_back(t);
+        q_slot.push_back(k);
     }
 
-    return d;
+    const size_t T = terms.size();
+    std::vector<int> tf(corpus.size() * T, 0), df(T, 0);
+    std::vector<double> dl(corpus.size(), 0.0);
+    const bool word_mode = bm25WordTokenizerFromEnv();
+    double avgdl = 0.0;
+    for (size_t i = 0; i < corpus.size(); ++i) {
+        int* row = &tf[i * T];
+        size_t len = 0;
+        auto count = [&](const std::string& w) {
+            ++len;
+            for (size_t k = 0; k < T; ++k)
+                if (w == terms[k]) { ++row[k]; break; }
+        };
+        if (word_mode) forEachWord(document(corpus[i]), count);
+        else for (const auto& w : tokenize(document(corpus[i]))) count(w);
+        dl[i] = static_cast<double>(len);
+        avgdl += dl[i];
+        for (size_t k = 0; k < T; ++k) df[k] += row[k] > 0;
+    }
+    avgdl /= static_cast<int>(corpus.size());
+
+    std::vector<double> idf(T);
+    for (size_t k = 0; k < T; ++k) idf[k] = idfOf(static_cast<int>(corpus.size()), df[k]);
+
+    // Scored copies of matching notes only; a note without a query word scores 0.
+    std::vector<std::pair<size_t, ScoreDetail>> hits;
+    for (size_t i = 0; i < corpus.size(); ++i) {
+        double s = 0.0;
+        for (size_t k : q_slot)
+            if (int n = tf[i * T + k]) s += termScore(n, idf[k], dl[i], avgdl);
+        if (s <= 0.0) continue;
+        auto d = withBm25(s, corpus[i]);
+        if (d.total > 0.0) hits.emplace_back(i, std::move(d));
+    }
+
+    // Only ids, times and scores matter for the order, so sort light stand-ins.
+    std::vector<MemoryNode> order(hits.size());
+    for (size_t h = 0; h < hits.size(); ++h) {
+        const auto& src = corpus[hits[h].first];
+        order[h].id         = static_cast<int64_t>(h);
+        order[h].score      = hits[h].second.total;
+        order[h].last_used  = src.last_used;
+        order[h].frequency  = src.frequency;
+        order[h].importance = src.importance;
+    }
+    sortByScore(order);
+
+    std::vector<MemoryNode> out;
+    for (const auto& o : order) {
+        if ((int)out.size() >= limit) break;
+        const auto& [i, d] = hits[static_cast<size_t>(o.id)];
+        out.push_back(corpus[i]);
+        setScores(out.back(), d);
+    }
+    return out;
 }
 
 std::vector<MemoryNode> Scorer::rank(const std::string& query,
                                       std::vector<MemoryNode> nodes,
                                       int limit) const {
     for (auto& n : nodes) {
-        auto d = scoreDetailed(query, n);
-        n.score          = d.total;
-        n.bm25_score     = d.bm25;
-        n.recency        = d.recency;
-        n.freq_score     = d.freq;
-        n.importance_mult = d.importance_mult;
+        setScores(n, scoreDetailed(query, n));
     }
+    sortByScore(nodes);
 
+    // Remove zero-score nodes (no query match)
+    nodes.erase(std::remove_if(nodes.begin(), nodes.end(),
+        [](const MemoryNode& n) { return n.score <= 0.0; }), nodes.end());
+
+    if ((int)nodes.size() > limit) nodes.resize(limit);
+    return nodes;
+}
+
+void Scorer::setScores(MemoryNode& n, const ScoreDetail& d) {
+    n.score           = d.total;
+    n.bm25_score      = d.bm25;
+    n.recency         = d.recency;
+    n.freq_score      = d.freq;
+    n.importance_mult = d.importance_mult;
+}
+
+void Scorer::sortByScore(std::vector<MemoryNode>& nodes) {
     // Stable sort by score descending. A1 (opt-in via ICMG_RECALL_TIER_BOOST):
     // when two scores are ~equal (relative epsilon), break the tie by memory
     // tier (hot > warm > cold). This ONLY reorders near-equal scores -- where
@@ -289,13 +376,6 @@ std::vector<MemoryNode> Scorer::rank(const std::string& query,
         std::stable_sort(nodes.begin(), nodes.end(),
             [](const MemoryNode& a, const MemoryNode& b) { return a.score > b.score; });
     }
-
-    // Remove zero-score nodes (no query match)
-    nodes.erase(std::remove_if(nodes.begin(), nodes.end(),
-        [](const MemoryNode& n) { return n.score <= 0.0; }), nodes.end());
-
-    if ((int)nodes.size() > limit) nodes.resize(limit);
-    return nodes;
 }
 
 } // namespace icmg::imem

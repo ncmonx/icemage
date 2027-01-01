@@ -12,6 +12,7 @@
 #include "../base_command.hpp"
 #include "../../core/registry.hpp"
 #include "../savings_daily.hpp"
+#include "../invocation_savings.hpp"
 #include "../token_ledger.hpp"
 #include "../filter_gaps.hpp"
 #include "../cache_advisor.hpp"
@@ -101,15 +102,15 @@ public:
             int64_t cutoff2 = (int64_t)std::time(nullptr) - (int64_t)window_days * 86400;
             std::cout << "=== Per-command savings (last " << window_days << "d) ===" << "\n";
             std::cout << "  TOOL          | CALLS | SAVED_TOK | RAW_TOK" << "\n";
-            db2.query("SELECT tool_name, COUNT(*), COALESCE(SUM(saved_tokens),0), COALESCE(SUM(raw_bytes),0)/4 FROM tool_invocations WHERE timestamp > ? GROUP BY tool_name ORDER BY SUM(saved_tokens) DESC LIMIT 30",
-                {std::to_string(cutoff2)},
-                [&](const core::Row& r){
-                    if (r.size() < 4) return;
-                    std::cout << "  " << r[0] << " | " << r[1] << " | saved=" << r[2] << " | raw=" << r[3] << "\n";
-                });
+            constexpr size_t kMaxTools = 30;
+            auto tools = invocationSavings(db2, cutoff2, kInvocationsByTool);
+            if (tools.size() > kMaxTools) tools.resize(kMaxTools);
+            for (const auto& t : tools)
+                std::cout << "  " << t.group << " | " << t.calls << " | saved=" << t.saved_tokens
+                          << " | raw=" << t.raw_tokens << "\n";
             return 0;
         }
-                std::string out_path = flagValue(args, "-o");
+        std::string out_path = flagValue(args, "-o");
         // Per-model default rates (--model / ICMG_MODEL); explicit --rate-* wins.
         std::string priceModel = flagValue(args, "--model");
         if (priceModel.empty()) { if (const char* e = std::getenv("ICMG_MODEL")) priceModel = e; }
@@ -125,21 +126,12 @@ public:
         Bucket filter, compress, thinking, pack_recpt, strict_block, fetch_cache, image_cache, graph_bfs;
 
         try {
-            db.query("SELECT COUNT(*), COALESCE(SUM(raw_bytes),0), COALESCE(SUM(filtered_bytes),0), COALESCE(SUM(saved_tokens),0) "
-                     "FROM tool_invocations WHERE timestamp > ?",
-                     {std::to_string(cutoff)},
-                     [&](const core::Row& r){
-                         if (r.size() < 4) return;
-                         filter.calls = std::stoll(r[0]);
-                         int64_t raw_bytes      = std::stoll(r[1]);
-                         int64_t filtered_bytes = std::stoll(r[2]);
-                         filter.saved = std::stoll(r[3]);
-                         // bytes/4 ≈ tokens
-                         filter.raw_tokens    = raw_bytes / 4;
-                         filter.actual_tokens = filtered_bytes / 4;
-                         if (filter.actual_tokens == 0 && raw_bytes > 0)
-                             filter.actual_tokens = filter.raw_tokens - filter.saved;
-                     });
+            for (const auto& s : invocationSavings(db, cutoff, kInvocationsAll)) {
+                filter.calls         = s.calls;
+                filter.raw_tokens    = s.raw_tokens;
+                filter.actual_tokens = s.actualTokens();
+                filter.saved         = s.saved_tokens;
+            }
         } catch (...) {}
 
         try {
@@ -969,16 +961,8 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
         int64_t cutoff = now_s - (int64_t)window_days * 86400;
 
         try {
-            // tool_invocations stores saved_tokens column directly.
-            db.query("SELECT date(timestamp,'unixepoch'), COALESCE(SUM(saved_tokens),0) "
-                     "FROM tool_invocations WHERE timestamp > ? "
-                     "GROUP BY date(timestamp,'unixepoch')",
-                     {std::to_string(cutoff)},
-                     [&](const core::Row& r){
-                         if (r.size() >= 2 && !r[0].empty()) {
-                             try { by_day[r[0]] += std::stoll(r[1]); } catch (...) {}
-                         }
-                     });
+            for (const auto& s : invocationSavings(db, cutoff, kInvocationsByDay))
+                if (!s.group.empty()) by_day[s.group] += s.saved_tokens;
         } catch (...) {}
         try {
             db.query("SELECT date(created_at,'unixepoch'), "

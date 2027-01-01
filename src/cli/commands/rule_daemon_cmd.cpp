@@ -6,6 +6,7 @@
 //   status  — ping daemon, show PID + pipe name
 //   reload  — send RELOAD (refresh rules from DB without restart)
 
+#include "../../core/proc_tree.hpp"
 #include "../base_command.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
@@ -116,6 +117,7 @@ public:
                                CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
                                nullptr, nullptr, &si, &pi)) {
                 writePid((int)pi.dwProcessId);
+                icmg::core::proc_tree::markDetached(pi.hProcess, pi.dwProcessId);
                 CloseHandle(pi.hProcess);
                 CloseHandle(pi.hThread);
                 std::cout << "rule-daemon: started (pid=" << pi.dwProcessId << ")\n";

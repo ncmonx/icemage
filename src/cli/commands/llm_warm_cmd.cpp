@@ -1,4 +1,5 @@
 // v1.52.0: icmg llm warm --start/stop/status + hidden warm-loop daemon entry.
+#include "../../core/proc_tree.hpp"
 #include "../../core/path_utils.hpp"
 #include "../../llm/warm_client.hpp"
 #include "../../llm/warm_loop.hpp"
@@ -80,6 +81,7 @@ int doStart() {
         std::cerr << "warm-loop: CreateProcess failed err=" << GetLastError() << "\n";
         return 1;
     }
+    icmg::core::proc_tree::markDetached(pi.hProcess, pi.dwProcessId);
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     std::cout << "warm-loop started (pid=" << pi.dwProcessId << ")\n";
     for (int i = 0; i < 50; ++i) {

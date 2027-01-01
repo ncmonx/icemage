@@ -1,5 +1,6 @@
 // #324: bounded child wait shared by safeExec / safeExecShell. See exec_wait.hpp.
 #include "exec_wait.hpp"
+#include "proc_tree.hpp"
 
 #include <algorithm>
 #include <array>
@@ -249,8 +250,12 @@ bool runWin(const wchar_t* app, wchar_t* cmd, void* env, unsigned long flags,
         } else {
             fired = checkExpiry(now, t0, last, lim);
             if (fired != Expiry::None) {
+                // v2.35: MSYS bash starts native programs outside the job, so
+                // the job kill misses them. Collect before the parents die.
+                proc_tree::Descendants escapees(pi.dwProcessId);
                 if (!in_job || !TerminateJobObject(job, (UINT)kExecTimeoutExit))
                     TerminateProcess(pi.hProcess, (UINT)kExecTimeoutExit);
+                escapees.kill((unsigned)kExecTimeoutExit);
                 WaitForSingleObject(pi.hProcess, (DWORD)kKillReapMs);
                 break;
             }

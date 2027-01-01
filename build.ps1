@@ -343,5 +343,7 @@ if ($verExe) {
 logline '==================='
 
 close-logs
-exit ([Math]::Max([Math]::Max($RC1, $RC2), $RCT))
+# Any non-zero code is a failure: ninja can return -1, which Max() hid as 0.
+foreach ($code in $RC1, $RC2, $RCT) { if ($code -ne 0) { exit 1 } }
+exit 0
 

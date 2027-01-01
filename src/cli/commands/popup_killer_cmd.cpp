@@ -18,6 +18,7 @@
 //
 // POSIX: no-op (no Win32 dialogs).
 
+#include "../../core/proc_tree.hpp"
 #include "../base_command.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/path_utils.hpp"
@@ -256,6 +257,7 @@ private:
         PROCESS_INFORMATION pi{};
         if (icmg::core::createProcessUtf8(nullptr, buf.data(), nullptr, nullptr, FALSE,
                            DETACHED_PROCESS | CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            icmg::core::proc_tree::markDetached(pi.hProcess, pi.dwProcessId);
             CloseHandle(pi.hProcess);
             CloseHandle(pi.hThread);
         }

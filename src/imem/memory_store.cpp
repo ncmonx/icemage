@@ -47,6 +47,7 @@ std::string rcKey(const std::string& q, int limit, const std::string& scope, std
 }
 void rcFlushOnWrite() { ++MemoryStore::recallEpoch(); MemoryStore::recallCache().flush(); core::rcacheDaemonFlush(); }
 } // anon
+void MemoryStore::flushRecallCache() { rcFlushOnWrite(); }
 
 // ---- helpers ----
 
@@ -558,10 +559,8 @@ std::vector<MemoryNode> MemoryStore::recallAuto(const std::string& query, int li
     // query difficulty, then escalate to the expensive semantic tier only when
     // the cheap pass looks weak. Deterministic gate in retrieval_tier.hpp.
     auto corpus = all();
-    auto& scorer = Scorer::instance();
-    scorer.fit(corpus);
     int probe_n = std::max(limit, 10);
-    auto probe = scorer.rank(query, corpus, probe_n);
+    auto probe = Scorer::instance().rankFresh(query, corpus, probe_n);
 
     TierThresholds th;
     QueryTierSignal sig;
@@ -576,9 +575,9 @@ std::vector<MemoryNode> MemoryStore::recallAuto(const std::string& query, int li
         }
     }
     if (!probe.empty()) {
-        sig.top_score = scorer.score(query, probe[0]);
+        sig.top_score = probe[0].score;
         for (const auto& n : probe)
-            if (scorer.score(query, n) >= th.strong_score) ++sig.strong_hits;
+            if (n.score >= th.strong_score) ++sig.strong_hits;
     }
 
     if (classifyRetrievalTier(sig, th) == RetrievalTier::Deep)
@@ -682,9 +681,7 @@ std::vector<MemoryNode> MemoryStore::recallAsOf(const std::string& query,
                                                 int limit) {
     auto corpus = allAsOf(as_of_epoch);
     if (corpus.empty()) return {};
-    auto& scorer = Scorer::instance();
-    scorer.fit(corpus);
-    return scorer.rank(query, corpus, limit);
+    return Scorer::instance().rankFresh(query, corpus, limit);
 }
 
 std::vector<MemoryNode> MemoryStore::recall(const std::string& query,                                              int limit, bool fuzzy) {
@@ -708,8 +705,7 @@ std::vector<MemoryNode> MemoryStore::recall(const std::string& query,           
 
     auto corpus = all();
     auto& scorer = Scorer::instance();
-    scorer.fit(corpus);
-    auto ranked = scorer.rank(effective_query, corpus, limit);
+    auto ranked = scorer.rankFresh(effective_query, corpus, limit);
 
     // 2026-07-07: `fuzzy` was a documented CLI flag ("--fuzzy: Fuzzy search
     // fallback") that this function silently discarded (was `bool /*fuzzy*/`)
@@ -825,14 +821,9 @@ std::vector<MemoryNode> MemoryStore::recallInZone(const std::string& query,
     for (auto& n : full) {
         if (n.zone == zone) corpus.push_back(std::move(n));
     }
-    auto& scorer = Scorer::instance();
-    scorer.invalidate();   // force re-fit on new (smaller) corpus
-    scorer.fit(corpus);
-    auto ranked = scorer.rank(query, corpus, limit);
+    auto ranked = Scorer::instance().rankFresh(query, corpus, limit);
     if (!ranked.empty()) bumpFrequency(ranked[0].id);
     logQuery(query + " [zone=" + zone + "]", (int)ranked.size());
-    // Restore global IDF for subsequent unscoped recalls
-    scorer.invalidate();
     return ranked;
 }
 
@@ -860,10 +851,8 @@ std::vector<MemoryNode> MemoryStore::recallSemantic(const std::string& query,
 
     // Step 1: BM25 candidate set (top 50, cheap).
     auto corpus = all();
-    auto& scorer = Scorer::instance();
-    scorer.fit(corpus);
     int cand_n = std::max(limit * 5, 50);
-    auto cand = scorer.rank(query, corpus, cand_n);
+    auto cand = Scorer::instance().rankFresh(query, corpus, cand_n);
     if (cand.empty()) return cand;
 
     // Pure BM25 path (alpha == 1) — skip embed entirely.
@@ -968,9 +957,7 @@ std::vector<MemoryNode> MemoryStore::recallSemanticAsOf(const std::string& query
     if (alpha > 1.0) alpha = 1.0;
     auto corpus = allAsOf(as_of_epoch);
     if (corpus.empty()) return {};
-    auto& scorer = Scorer::instance();
-    scorer.fit(corpus);
-    auto cand = scorer.rank(query, corpus, std::max(limit * 5, 50));
+    auto cand = Scorer::instance().rankFresh(query, corpus, std::max(limit * 5, 50));
     if (alpha >= 0.999) {
         if ((int)cand.size() > limit) cand.resize(limit);
         return cand;

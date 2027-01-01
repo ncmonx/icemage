@@ -4,6 +4,28 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.35.0
+
+**icmg is light again on large projects.**
+
+- `icmg recall` reads files from the code graph instead of from copies kept in
+  memory, and splits each note into words once instead of three times. On a
+  project with 36,000 memory rows the median went from 3.76 s to 0.26 s, and
+  `icmg context` from about 5 s to 0.70 s. Most top-5 notes stay the same
+  (92% over 40 past queries).
+- The next `icmg graph scan` removes the old graph copies from memory once. It
+  first writes a backup to `.icmg/backups`, which is never pruned
+  automatically. `icmg backup restore` no longer prunes the snapshot it is
+  restoring.
+- `icmg memory consolidate` no longer compares every pair of notes. Only one
+  runs per project at a time, and a search stops after 60 s and keeps what it
+  found.
+- A command timeout on Windows also stops programs started through MSYS bash.
+- `icmg savings` no longer reports more than 100% saved: both sides now use the
+  same token estimate.
+- The internal file lock is created atomically, so two processes starting
+  together cannot both get it.
+
 ## v2.34.13
 
 **A command child is in its kill-on-close job from the moment it exists (#330).**

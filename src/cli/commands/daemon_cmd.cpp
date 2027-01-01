@@ -13,6 +13,7 @@
 //   restart                           stop + start
 //   client <method> [--param k=v ...] Send one JSON-RPC call; print result (fallback to direct)
 
+#include "../../core/proc_tree.hpp"
 #include "../base_command.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/json_safe.hpp"   // v1.68.1 safeDump
@@ -357,6 +358,7 @@ private:
                 std::cerr << "icmg daemon: spawn failed (err=" << GetLastError() << ")\n";
                 return 1;
             }
+            icmg::core::proc_tree::markDetached(pi.hProcess, pi.dwProcessId);
             CloseHandle(pi.hProcess);
             CloseHandle(pi.hThread);
             for (int i = 0; i < 20; ++i) {

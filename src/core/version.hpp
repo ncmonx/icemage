@@ -3,5 +3,5 @@
 #pragma once
 
 namespace icmg::core {
-inline constexpr const char* ICMG_VERSION = "2.34.13";
+inline constexpr const char* ICMG_VERSION = "2.35.0";
 }  // namespace icmg::core

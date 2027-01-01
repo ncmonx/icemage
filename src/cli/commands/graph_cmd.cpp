@@ -12,7 +12,7 @@
 #include "../../graph/temporal.hpp"       // v2.0.0 externals (temporal KG)
 #include "../../graph/graph_centrality.hpp" // PageRank (2026-06-12)
 #include "../../graph/scanner.hpp"
-#include "../../graph/graph_sync_filter.hpp"  // incremental mem-sync (2026-06-14)
+#include "../../graph/graph_memory_copies.hpp"  // v2.35: clean old file copies
 #include "../../graph/daemon.hpp"
 #include "../../data/data_store.hpp"
 #include "../../imem/memory_store.hpp"
@@ -65,81 +65,16 @@ static void printNodeJson(std::ostream& o, const graph::GraphNode& n) {
       << "}";
 }
 
-// Sync graph nodes → memory store so `icmg recall` can surface file context.
-// Only syncs nodes with non-empty context. Uses force=true so rescan updates
-// existing memory nodes rather than creating duplicates.
-static int syncGraphToMemory(core::Db& db, graph::GraphStore& store,
-                              bool verbose = false,
-                              const std::set<std::string>* changed = nullptr) {
-    imem::MemoryStore mem(db);
-
-    // Migrate old-format topics ("graph:<path>" with no spaces after "graph:")
-    // to new space-separated format. Hard-delete old nodes so re-insert works.
-    db.run("DELETE FROM memory_nodes WHERE topic LIKE 'graph:%' AND topic NOT LIKE 'graph %'", {});
-
-    // Incremental: when the caller passes the set of files the scan actually
-    // changed, sync ONLY those instead of re-walking + BM25-querying every file
-    // node (the multi-minute `icmg graph update` bottleneck). Empty/null set =
-    // full sync (used by `graph scan`).
-    bool incremental = (changed != nullptr);
-    std::set<std::string> empty_set;
-    const std::set<std::string>& changed_set = changed ? *changed : empty_set;
-
-    auto nodes = store.all();
-    int synced = 0;
-    for (auto& n : nodes) {
-        // Phase 18 + 2026-06-14: file-kind only, and (when incremental) only
-        // files this scan touched. Pure predicate keeps the rule testable.
-        if (!graph::shouldSyncNode(n.path, n.kind == "file", changed_set, incremental))
-            continue;
-        // Build searchable metadata
-        namespace fs = std::filesystem;
-        fs::path fp(n.path);
-        std::string basename = fp.filename().string();       // "scanner.cpp"
-        std::string stem     = fp.stem().string();           // "scanner"
-
-        // Space-separated keywords so BM25 tokenizer finds individual terms.
-        // Include stem, lang, basename, and "graph" tag.
-        std::string keywords = stem + " " + n.lang + " graph " + basename;
-
-        // Content: basename + context (fallback to path if context empty)
-        // + compact symbols so class/function names are findable
-        std::string content = basename + " " + (n.context.empty() ? n.path : n.context);
-        if (!n.symbols.empty() && n.symbols != "{}") {
-            // Extract just the values from symbols JSON (skip keys)
-            // Simple approach: replace punctuation with spaces for indexing
-            std::string sym = n.symbols.substr(0, 200);
-            for (char& c : sym) if (c == '"' || c == '[' || c == ']' || c == '{' || c == '}' || c == ':' || c == ',') c = ' ';
-            content += " " + sym;
-        }
-
-        // topic = "graph <basename> <path>" — searchable AND unique
-        imem::MemoryNode mn;
-        mn.topic      = "graph " + basename + " " + n.path;
-        mn.content    = content.substr(0, 600);
-        mn.keywords   = keywords;
-        mn.importance = 1;  // med — file context is useful but not critical
-        mn.zone       = n.zone.empty() ? "default" : n.zone;  // Phase 17: inherit zone from source
-
-        // Upsert: update if topic already exists, insert if new
-        // Topic format: "graph <basename> <full-path>" — match by full path suffix
-        auto existing = mem.recallByTopic("graph " + basename + " " + n.path, 1);
-        if (!existing.empty()) {
-            mem.update(existing[0].id, mn.content, mn.keywords);
-            // Bring zone in sync with source graph node
-            db.run("UPDATE memory_nodes SET zone=? WHERE id=?",
-                   {mn.zone, std::to_string(existing[0].id)});
-        } else {
-            try { mem.store(mn, /*force=*/false); } catch (const std::exception& e) {
-                std::cerr << "[syncGraphToMemory] store failed for '" << mn.topic << "': " << e.what() << "\n";
-            } catch (...) {
-                std::cerr << "[syncGraphToMemory] store failed for '" << mn.topic << "' (unknown error)\n";
-            }
-        }
-        ++synced;
-    }
-    if (verbose) std::cout << "Synced " << synced << " file(s) to memory\n";
-    return synced;
+// Versions before v2.35 copied every file node into memory. Remove what they
+// left behind, once: later runs find nothing and write nothing.
+static void cleanGraphCopies(core::Db& db, const std::string& db_path) {
+    auto r = graph::removeGraphCopies(db, graph::copyCleanupBackupPath(db_path));
+    if (!r.error.empty())
+        std::cerr << "[icmg graph] old file copies stay in memory: " << r.error << "\n";
+    else if (r.removed > 0)
+        std::cerr << "[icmg graph] removed " << r.removed
+                  << " old file copies from memory (recall reads files from the graph now)\n"
+                  << "  backup: " << r.backup << "\n";
 }
 
 // ---- graph scan ----
@@ -162,10 +97,8 @@ public:
             while (std::getline(ss, l, ',')) opts.include_langs.push_back(l);
         }
         bool json_out = hasFlag(args, "--json");
-        // Phase 61: --no-mem-sync (alias --no-embed) skips ALL-nodes
-        // syncGraphToMemory loop. On large repos (10k+ files) full scan was
-        // dominated by this O(N) post-pass; opt-out lets users defer to
-        // an explicit `icmg embed memory` later.
+        // --no-mem-sync (alias --no-embed): leave memory alone, i.e. skip the
+        // one-time cleanup of old file copies.
         bool no_mem_sync = hasFlag(args, "--no-mem-sync") || hasFlag(args, "--no-embed");
 
         // v1.6.4: --file <path> (repeatable) targeted scan — bypass full dir
@@ -182,25 +115,24 @@ public:
         graph::Scanner scanner(store);
 
         int count = 0;
-        int mem_synced = 0;
         if (!file_targets.empty()) {
             // Targeted scan: each file independently. No mem-sync (too costly
             // for single-file refresh; rely on next full scan).
             for (auto& f : file_targets) count += scanner.scan(f, opts);
         } else {
             count = scanner.scan(path, opts);
-            mem_synced = no_mem_sync ? 0 : syncGraphToMemory(db, store);
+            if (!no_mem_sync) cleanGraphCopies(db, cfg.projectDbPath("."));
         }
         if (json_out) {
             std::cout << "{\"scanned\":" << count
                       << ",\"nodes\":" << store.nodeCount()
                       << ",\"edges\":" << store.edgeCount()
-                      << ",\"memory_synced\":" << mem_synced << "}\n";
+                      << ",\"memory_synced\":0}\n";
         } else {
             std::cout << "Scanned " << count << " file(s)"
                       << " | nodes=" << store.nodeCount()
                       << " edges=" << store.edgeCount()
-                      << " | memory+" << mem_synced << "\n";
+                      << "\n";
         }
         return 0;
     }
@@ -887,10 +819,7 @@ public:
         try { opts.max_depth = std::stoi(depth_str); } catch (...) {}
         bool json_out  = hasFlag(args, "--json");
         bool parallel  = hasFlag(args, "--parallel");
-        // Phase 60: --no-mem-sync skips the expensive ALL-nodes memory sync.
-        // Per-file `graph update <file>` calls were >10min on large graphs
-        // because syncGraphToMemory walks every graph_node. Opt-out for fast
-        // incremental updates; full `graph scan` still syncs by default.
+        // --no-mem-sync (alias --no-embed): see graph scan.
         bool no_mem_sync = hasFlag(args, "--no-mem-sync") || hasFlag(args, "--no-embed");
         bool force        = hasFlag(args, "--force");
         std::string since_str = flagValue(args, "--since");
@@ -916,24 +845,18 @@ public:
         // `graph scan` keeps whole-graph xref.
         opts.incremental_xref = !force;  // G8: --force = full xref rescan
         int count = scanner.scan(path, opts);
-        // Incremental mem-sync (2026-06-14): sync ONLY the files this scan
-        // actually changed, not all ~7000 file nodes. Eliminates the per-file
-        // BM25 storm that made plain `graph update` take minutes.
-        std::set<std::string> changed(scanner.updatedPaths().begin(),
-                                      scanner.updatedPaths().end());
-        int mem_synced = no_mem_sync ? 0
-                                     : syncGraphToMemory(db, store, false, &changed);
+        if (!no_mem_sync) cleanGraphCopies(db, cfg.projectDbPath("."));
 
         if (json_out) {
             std::cout << "{\"updated\":" << count
                       << ",\"nodes\":" << store.nodeCount()
                       << ",\"edges\":" << store.edgeCount()
-                      << ",\"memory_synced\":" << mem_synced << "}\n";
+                      << ",\"memory_synced\":0}\n";
         } else {
             std::cout << "Updated " << count << " file(s)"
                       << " | total nodes=" << store.nodeCount()
                       << " edges=" << store.edgeCount()
-                      << " | memory+" << mem_synced << "\n";
+                      << "\n";
         }
         return 0;
     }
@@ -953,7 +876,6 @@ private:
 
     int runIncremental(const std::string& path, const std::string& since_str,
                         bool parallel, bool json_out, bool no_mem_sync = false) {
-        // no_mem_sync used below at syncGraphToMemory call (Gap #4 fix)
         int64_t cutoff = parseSince(since_str);
         // Walk directory + collect changed files (mtime > cutoff if cutoff > 0).
         std::vector<std::string> changed;
@@ -1032,15 +954,12 @@ private:
             scan_opts.resolve_edges    = true;
             int count = 0;
             for (auto& f : changed) count += scanner.scan(f, scan_opts);
-            std::set<std::string> updated_set(
-                scanner.updatedPaths().begin(), scanner.updatedPaths().end());
-            int mem_synced = no_mem_sync ? 0
-                : syncGraphToMemory(db, store, false, &updated_set);
+            if (!no_mem_sync) cleanGraphCopies(db, cfg.projectDbPath("."));
             if (json_out) std::cout << "{\"changed\":" << changed.size()
                                       << ",\"updated\":" << count
-                                      << ",\"memory_synced\":" << mem_synced << "}\n";
+                                      << ",\"memory_synced\":0}\n";
             else          std::cout << "  done. updated=" << count
-                                      << " | memory+" << mem_synced << "\n";
+                                      << "\n";
             return 0;
         }
     }

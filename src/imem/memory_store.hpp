@@ -28,6 +28,8 @@ public:
     // become un-findable (global flush invalidation).
     static core::RecallCache& recallCache();
     static std::int64_t& recallEpoch();
+    // For code that changes memory_nodes without going through this class.
+    static void flushRecallCache();
 
     // Update content of existing node.
     bool update(int64_t id, const std::string& content, const std::string& keywords = "");

@@ -1,5 +1,6 @@
 // 2026-06-06: fire-and-forget detached process launch. See spawn_detached.hpp.
 #include "spawn_detached.hpp"
+#include "proc_tree.hpp"
 #ifdef _WIN32
   #include <windows.h>
 #else
@@ -36,6 +37,8 @@ bool spawnDetached(const std::vector<std::string>& argv) {
             nullptr, buf.data(), nullptr, nullptr, FALSE,
             base, nullptr, nullptr, &si, &pi);
     if (!ok) return false;
+    // v2.35: a timeout also kills by parent pid; the mark exempts this daemon.
+    proc_tree::markDetached(pi.hProcess, pi.dwProcessId);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return true;

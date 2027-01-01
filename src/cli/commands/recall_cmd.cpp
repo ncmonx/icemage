@@ -8,6 +8,7 @@
 #include "../../core/db.hpp"
 #include "../../core/global_db.hpp"
 #include "../../imem/memory_store.hpp"
+#include "../../graph/file_recall.hpp"   // v2.35: files come from the graph
 #include "../../imem/atom_store.hpp"
 #include "../../imem/scorer.hpp"
 #include "../ref_registry.hpp"
@@ -388,13 +389,24 @@ public:
                 results.end());
         }
 
+        // v2.35: files come from the graph, not from copies in memory. Only on
+        // the plain query path; the other modes ask for a specific set of notes.
+        std::vector<imem::MemoryNode> files;
+        if (topic.empty() && zone.empty() && !all_projects && !unseen && !atoms
+            && !timeline && !explain && at_commit.empty() && since_epoch == 0 && as_of_epoch == 0)
+            files = graph::recallFiles(db, query);
+
         if (json) {
+            // One array as before; files only use room the notes left.
+            for (auto& f : files)
+                if ((int)results.size() < limit) results.push_back(f);
             printJson(results);
         } else if (timeline) {
             std::cout << formatTimeline(results);
         } else if (index) {
             std::cout << formatIndex(results, by);
         } else if (explain) {
+            imem::Scorer::instance().fit(store.all());   // the breakdown needs corpus IDF
             printExplain(query, results);
         } else {
             // brain v2.22 #4: coarse-to-fine. Oversized sets keep the strongest
@@ -414,6 +426,7 @@ public:
                 std::cout << formatIndex(tail, "topic");
             }
         }
+        if (!json) std::cout << graph::formatRecallFiles(files);
         // 2026-11-28: code-name query whose results never mention it -> the
         // caller wanted CODE; say which tool finds it (saves a re-guess turn).
         if (!json && !index) {

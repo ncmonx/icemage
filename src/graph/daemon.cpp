@@ -1,3 +1,4 @@
+#include "../core/proc_tree.hpp"
 #include "daemon.hpp"
 #include "watcher/watcher_factory.hpp"
 #include "graph_store.hpp"
@@ -207,6 +208,7 @@ void Daemon::start(const std::string& root, const std::string& dbPath,
         throw DaemonError("Failed to start daemon process");
     }
     writePid(pidPath, pi.dwProcessId);
+    icmg::core::proc_tree::markDetached(pi.hProcess, pi.dwProcessId);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
 #else
