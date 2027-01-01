@@ -78,6 +78,12 @@ public:
     // Search / traversal
     std::vector<GraphNode> related(const std::string& path, int limit = 10);
     std::vector<GraphNode> search(const std::string& query, int limit = 10);
+    // File nodes only, for `recall`: files matching every word, else project
+    // files whose path contains one of the longer words. Own code under `root`
+    // comes before vendored or outside files, then files named in the query.
+    // Needs graph_fts. Empty root = no outside/inside distinction.
+    std::vector<GraphNode> searchFiles(const std::string& query, int limit,
+                                       const std::string& root = "");
 
     // Impact analysis (A5): files that depend on `path`. edge_types empty → all types.
     std::vector<GraphNode> impact(const std::string& path,

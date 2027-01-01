@@ -15,6 +15,7 @@
 // Restore creates pre-restore snapshot first ("undo"), then swaps via fs::rename.
 // Schema-version mismatch → restore refuses unless --force.
 
+#include "../../core/backup_retention.hpp"
 #include "../base_command.hpp"
 #include "../../core/registry.hpp"
 #include "../../core/config.hpp"
@@ -256,7 +257,8 @@ private:
         if (!note.empty()) std::cout << "  note:  " << note << "\n";
 
         // Auto-prune: silently enforce default retention after every snapshot.
-        cmdPrune({"--quiet"});
+        // --protect: the snapshot a restore is about to read must survive this.
+        cmdPrune({"--quiet", "--protect", flagValue(args, "--protect")});
         return 0;
     }
 
@@ -364,7 +366,8 @@ private:
         // Pre-restore snapshot ("undo").
         if (live_exists) {
             std::cout << "Creating undo snapshot of current DB...\n";
-            std::vector<std::string> undo_args = {"--note", "auto-undo before restore " + chosen.id};
+            std::vector<std::string> undo_args = {"--note", "auto-undo before restore " + chosen.id,
+                                                  "--protect", chosen.id};
             (void)cmdSnapshot(undo_args);
         }
 
@@ -448,27 +451,12 @@ private:
 
         // Buckets: each snapshot assigned to (hour|day|week|month) tier.
         // Keep newest in each unique (tier, bucket-key); drop rest.
-        struct Tier { const char* name; int keep; long secs_per_bucket; };
-        Tier tiers[] = {
-            {"hourly",  keep_h, 3600},
-            {"daily",   keep_d, 86400},
-            {"weekly",  keep_w, 86400 * 7},
-            {"monthly", keep_m, 86400 * 30},
-        };
-
-        std::vector<bool> keep(snaps.size(), false);
-        for (auto& t : tiers) {
-            std::vector<long> seen_buckets;
-            int kept = 0;
-            for (size_t i = 0; i < snaps.size() && kept < t.keep; ++i) {
-                long bucket = (now - snaps[i].mtime) / t.secs_per_bucket;
-                if (std::find(seen_buckets.begin(), seen_buckets.end(), bucket) != seen_buckets.end())
-                    continue;
-                seen_buckets.push_back(bucket);
-                keep[i] = true;
-                ++kept;
-            }
-        }
+        const std::vector<core::RetentionTier> tiers = {
+            {keep_h, 3600}, {keep_d, 86400}, {keep_w, 86400 * 7}, {keep_m, 86400 * 30}};
+        std::vector<core::SnapshotAge> ages;
+        for (const auto& s : snaps) ages.push_back({s.id, s.mtime, s.note});
+        const std::vector<bool> keep =
+            core::snapshotsToKeep(ages, tiers, now, flagValue(args, "--protect"));
 
         bool quiet = hasFlag(args, "--quiet");
         int kept = 0, deleted = 0;

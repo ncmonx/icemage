@@ -3,7 +3,10 @@
 #include "../../src/core/exec_utils.hpp"
 #include "../../src/core/exec_wait.hpp"
 #include "../../src/core/user_identity.hpp"   // #328
+#include "../../src/core/proc_tree.hpp"
+#include "../../src/core/spawn_detached.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 // ---- #324: timeout_ms must actually bound the call -------------------------
@@ -310,5 +313,91 @@ TEST("exec job #330: missing program reports the create error") {
     ASSERT_TRUE(!ok);
     ASSERT_EQ((long)err, (long)ERROR_FILE_NOT_FOUND);
     ASSERT_TRUE(c.process == nullptr);
+}
+#endif
+
+// ---- v2.35: a timeout must also kill native programs that escaped the job
+// through MSYS bash, and must leave spawnDetached() daemons alone. ----------
+using icmg::core::proc_tree::Pid;
+using icmg::core::proc_tree::PidPair;
+using icmg::core::proc_tree::selectDescendants;
+
+TEST("proc_tree: selectDescendants walks all levels, ignores strangers and cycles") {
+    const std::vector<PidPair> procs = {
+        {10, 1}, {11, 10}, {12, 11}, {20, 2}, {1, 12}, {0, 0}};
+    auto all = [](Pid, Pid) { return true; };
+    const std::vector<Pid> want = {10, 11, 12};
+    ASSERT_TRUE(selectDescendants(procs, {1}, all) == want);
+    ASSERT_TRUE(selectDescendants(procs, {99}, all).empty());
+}
+
+TEST("proc_tree: a rejected process hides its whole subtree") {
+    const std::vector<PidPair> procs = {{10, 1}, {11, 10}, {12, 1}};
+    const std::vector<Pid> want = {12};
+    ASSERT_TRUE(selectDescendants(procs, {1}, [](Pid p, Pid) { return p != 10; }) == want);
+}
+
+#ifdef _WIN32
+#  include <tlhelp32.h>
+
+namespace {
+// Git for Windows bash; System32\bash.exe is WSL and would prove nothing here.
+const char* kGitBash = "C:\\Program Files\\Git\\bin\\bash.exe";
+
+std::vector<Pid> livePings() {
+    std::vector<Pid> out;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+        if (_wcsicmp(pe.szExeFile, L"ping.exe") == 0) out.push_back(pe.th32ProcessID);
+    CloseHandle(snap);
+    return out;
+}
+
+std::vector<Pid> newPings(const std::vector<Pid>& before) {
+    std::vector<Pid> out;
+    for (Pid p : livePings())
+        if (std::find(before.begin(), before.end(), p) == before.end()) out.push_back(p);
+    return out;
+}
+
+void killPids(const std::vector<Pid>& pids) {
+    for (Pid p : pids)
+        if (HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, p)) {
+            TerminateProcess(h, 1);
+            CloseHandle(h);
+        }
+}
+}  // namespace
+
+TEST("proc_tree: timeout kills a native program started through MSYS bash") {
+    if (GetFileAttributesA(kGitBash) == INVALID_FILE_ATTRIBUTES) {
+        std::cerr << "    [skip] no Git bash\n";
+        return;
+    }
+    const auto before = livePings();
+    auto r = icmg::core::safeExec({kGitBash, "-c", "ping -n 20 127.0.0.1; echo late"},
+                                  false, 0, 3000);
+    Sleep(300);
+    const auto left = newPings(before);
+    killPids(left);
+    ASSERT_TRUE(r.timed_out);
+    ASSERT_TRUE(r.out.find("127.0.0.1") != std::string::npos);  // ping did start
+    ASSERT_EQ(left.size(), (size_t)0);
+}
+
+TEST("proc_tree: a spawnDetached daemon is marked and never collected") {
+    const auto before = livePings();
+    ASSERT_TRUE(icmg::core::spawnDetached({"ping", "-n", "20", "127.0.0.1"}));
+    const auto mine = newPings(before);
+    bool marked = mine.size() == 1 && icmg::core::proc_tree::isDetached(mine[0]);
+    icmg::core::proc_tree::Descendants d(GetCurrentProcessId());
+    const bool collected = !mine.empty() &&
+        std::find(d.pids().begin(), d.pids().end(), mine[0]) != d.pids().end();
+    killPids(mine);
+    ASSERT_EQ(mine.size(), (size_t)1);
+    ASSERT_TRUE(marked);
+    ASSERT_FALSE(collected);
 }
 #endif

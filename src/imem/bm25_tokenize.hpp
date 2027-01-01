@@ -19,10 +19,28 @@ inline constexpr const char* kBm25TokenizerLegacy = "legacy";
 // True unless the env var asks for the legacy tokenizer.
 bool bm25WordTokenizerFromEnv();
 
-// Word tokenizer as described above. Pure function.
-std::vector<std::string> wordTokenize(const std::string& text);
-
 // True if `lowerToken` is in the English stopword list.
 bool isBm25Stopword(const std::string& lowerToken);
+
+// Calls fn(const std::string&) for each token, reusing one buffer: scoring a
+// whole corpus must not allocate a string per word.
+template <class Fn>
+void forEachWord(const std::string& text, Fn&& fn) {
+    std::string cur;
+    auto flush = [&] {
+        if (cur.size() >= 2 && !isBm25Stopword(cur)) fn(static_cast<const std::string&>(cur));
+        cur.clear();
+    };
+    for (unsigned char c : text) {
+        if (c >= 'A' && c <= 'Z') cur += static_cast<char>(c - 'A' + 'a');
+        else if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c >= 0x80)
+            cur += static_cast<char>(c);
+        else flush();
+    }
+    flush();
+}
+
+// Word tokenizer as described above. Pure function.
+std::vector<std::string> wordTokenize(const std::string& text);
 
 } // namespace icmg::imem

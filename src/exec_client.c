@@ -495,6 +495,18 @@ static void maybe_autospawn_service(void) {
                               | CREATE_NEW_PROCESS_GROUP,
                               NULL, NULL, &si, &pi);
     if (ok) {
+        /* Same mark as proc_tree::markDetached() (C++): exempts the service
+         * from the parent-pid kill on a command timeout. */
+        char ev_name[64];
+        HANDLE ev, remote = NULL;
+        _snprintf_s(ev_name, sizeof(ev_name), _TRUNCATE,
+                    "Local\\icmg-detached-%lu", pi.dwProcessId);
+        ev = CreateEventA(NULL, TRUE, FALSE, ev_name);
+        if (ev) {
+            DuplicateHandle(GetCurrentProcess(), ev, pi.hProcess, &remote,
+                            0, FALSE, DUPLICATE_SAME_ACCESS);
+            CloseHandle(ev);
+        }
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
     }

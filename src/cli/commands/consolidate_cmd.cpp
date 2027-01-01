@@ -12,18 +12,22 @@
 #include "../../core/config.hpp"
 #include "../../core/db.hpp"
 #include "../../core/global_db.hpp"
+#include "../../core/file_lock.hpp"
 #include "../../imem/memory_store.hpp"
+#include "../../imem/near_dupes.hpp"
 #include "../../imem/quick_promote.hpp"   // 2026-08-25 brain v2.22 #3
 #include "../../embed/embedder.hpp"
 #include "../../embed/embed_store.hpp"
 #include <iostream>
 #include <iomanip>
 #include <algorithm>
-#include <set>
+#include <chrono>
 #include <map>
-#include <sstream>
 
 namespace icmg::cli {
+
+// Search time per run. Merges found by then are applied; the next run goes on.
+constexpr std::chrono::seconds kConsolidateBudget{60};
 
 class MemoryConsolidateCommand : public BaseCommand {
 public:
@@ -94,12 +98,25 @@ public:
             return 0;
         }
 
+        // One consolidate per project DB: a second one would only repeat the work.
+        core::FileLock lock(cfg.projectDbPath(".") + ".consolidate", 0);
+        if (!lock.acquired()) {
+            if (json_out) std::cout << "{\"merges\":0,\"skipped\":\"already running\"}\n";
+            else std::cout << "consolidate: already running for this project, skipped.\n";
+            return 0;
+        }
+        const auto deadline = std::chrono::steady_clock::now() + kConsolidateBudget;
+
         auto embedder = embed::makeEmbedder();
         bool use_cosine = embedder && embedder->available();
         double threshold;
         try { threshold = std::stod(flagValue(args, "--threshold",
                                               use_cosine ? "0.92" : "0.85")); }
         catch (...) { threshold = use_cosine ? 0.92 : 0.85; }
+        if (threshold <= 0.0) {
+            std::cerr << "consolidate: --threshold must be above 0\n";
+            return 1;
+        }
 
         // Pull candidates.
         auto nodes = store.all();
@@ -133,38 +150,26 @@ public:
             }
         }
 
-        // Pairwise compare. O(n^2) — okay up to ~5k nodes.
-        struct Merge { size_t keeper, loser; double sim; };
-        std::vector<Merge> merges;
-        std::set<size_t> consumed;
-        for (size_t i = 0; i < nodes.size(); ++i) {
-            if (consumed.count(i)) continue;
-            for (size_t j = i + 1; j < nodes.size(); ++j) {
-                if (consumed.count(j)) continue;
-                double sim;
-                if (use_cosine && !vecs[i].empty() && !vecs[j].empty()) {
-                    sim = embed::cosine(vecs[i], vecs[j]);
-                } else {
-                    sim = jaccard(nodes[i].topic + " " + nodes[i].content,
-                                  nodes[j].topic + " " + nodes[j].content);
-                }
-                if (sim >= threshold) {
-                    size_t k = (nodes[i].frequency >= nodes[j].frequency) ? i : j;
-                    size_t l = (k == i) ? j : i;
-                    merges.push_back({k, l, sim});
-                    consumed.insert(l);
-                }
-            }
-        }
+        std::vector<imem::DupeItem> items(nodes.size());
+        for (size_t i = 0; i < nodes.size(); ++i)
+            items[i] = {nodes[i].topic + " " + nodes[i].content,
+                        (int)nodes[i].frequency, std::move(vecs[i])};
+        bool partial = false;
+        const auto merges = imem::findNearDupes(items, threshold, embed::cosine,
+            [&] { return std::chrono::steady_clock::now() >= deadline; }, &partial);
 
         if (json_out) {
             std::cout << "{\"merges\":" << merges.size()
                       << ",\"method\":\"" << (use_cosine ? "cosine" : "jaccard")
-                      << "\",\"threshold\":" << threshold << "}\n";
+                      << "\",\"threshold\":" << threshold
+                      << ",\"partial\":" << (partial ? "true" : "false") << "}\n";
         } else {
             std::cout << "Consolidate (" << (use_cosine ? "cosine" : "jaccard")
                       << " >= " << std::fixed << std::setprecision(2) << threshold
                       << "): " << merges.size() << " merge(s)" << (dry ? " [dry-run]" : "") << "\n";
+            if (partial)
+                std::cout << "  stopped after " << kConsolidateBudget.count()
+                          << " s; not every note was compared.\n";
         }
         if (dry || merges.empty()) return 0;
 
@@ -220,27 +225,6 @@ public:
             return 1;
         }
         return 0;
-    }
-
-private:
-    static double jaccard(const std::string& a, const std::string& b) {
-        auto tok = [](const std::string& s) {
-            std::set<std::string> out;
-            std::istringstream ss(s);
-            std::string t;
-            while (ss >> t) {
-                std::string l = t;
-                for (auto& c : l) c = (char)::tolower((unsigned char)c);
-                if (l.size() > 2) out.insert(l);
-            }
-            return out;
-        };
-        auto ta = tok(a), tb = tok(b);
-        if (ta.empty() && tb.empty()) return 0.0;
-        size_t inter = 0;
-        for (auto& s : ta) if (tb.count(s)) ++inter;
-        size_t uni = ta.size() + tb.size() - inter;
-        return uni ? (double)inter / uni : 0.0;
     }
 };
 

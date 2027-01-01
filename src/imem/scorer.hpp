@@ -47,6 +47,13 @@ public:
                                   std::vector<MemoryNode> nodes,
                                   int limit = 10) const;
 
+  // Same result as invalidate() + fit(corpus) + rank(query, corpus, limit),
+  // but each note is tokenized once instead of three times and only the
+  // returned notes are copied. Neither reads nor changes the fitted state.
+  std::vector<MemoryNode> rankFresh(const std::string& query,
+                                    const std::vector<MemoryNode>& corpus,
+                                    int limit = 10) const;
+
     // v1.23.0: test-visible decay helpers (used by tests/imem/test_importance_decay.cpp).
     // Pure functions with no Scorer state — safe to expose.
     double recencyDecay(int64_t last_used) const;
@@ -119,6 +126,12 @@ private:
 
     std::string document(const MemoryNode& node) const;
     double bm25(const std::string& query, const MemoryNode& node) const;
+    // The parts of the score that do not depend on the query, then the total.
+    ScoreDetail withBm25(double bm25, const MemoryNode& node) const;
+    static void setScores(MemoryNode& n, const ScoreDetail& d);
+    static void sortByScore(std::vector<MemoryNode>& nodes);
+    static double idfOf(int n_docs, int df);
+    static double termScore(double tf, double idf, double dl, double avgdl);
     // v1.20.0 (M1) accessAwareDecay + v1.21.9 (M2) ageDecay now public above.
     double idf(const std::string& term) const;
 };

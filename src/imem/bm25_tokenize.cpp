@@ -21,14 +21,16 @@ const std::unordered_set<std::string>& stopwords() {
     return s;
 }
 
-bool wordByte(unsigned char c) {
-    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-           c >= 0x80;
+size_t longestStopword() {
+    size_t n = 0;
+    for (const auto& w : stopwords()) n = n > w.size() ? n : w.size();
+    return n;
 }
 }  // namespace
 
 bool isBm25Stopword(const std::string& lowerToken) {
-    return stopwords().count(lowerToken) > 0;
+    static const size_t longest = longestStopword();   // most words skip the hash
+    return lowerToken.size() <= longest && stopwords().count(lowerToken) > 0;
 }
 
 bool bm25WordTokenizerFromEnv() {
@@ -38,20 +40,7 @@ bool bm25WordTokenizerFromEnv() {
 
 std::vector<std::string> wordTokenize(const std::string& text) {
     std::vector<std::string> out;
-    std::string cur;
-    auto flush = [&] {
-        if (cur.size() >= 2 && !isBm25Stopword(cur)) out.push_back(cur);
-        cur.clear();
-    };
-    for (unsigned char c : text) {
-        if (wordByte(c)) {
-            cur += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a')
-                                          : static_cast<char>(c);
-        } else {
-            flush();
-        }
-    }
-    flush();
+    forEachWord(text, [&](const std::string& w) { out.push_back(w); });
     return out;
 }
 

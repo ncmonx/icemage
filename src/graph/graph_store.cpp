@@ -778,6 +778,62 @@ std::vector<GraphNode> GraphStore::search(const std::string& query, int limit) {
     return result;
 }
 
+std::vector<GraphNode> GraphStore::searchFiles(const std::string& query, int limit,
+                                              const std::string& root) {
+    constexpr int kCandidates = 300;     // ranked here, then cut to `limit`
+    constexpr size_t kMinPathWord = 4;   // shorter words match too many paths
+    std::string lower = query;           // upper-case AND/OR/NOT are FTS operators
+    for (auto& c : lower) c = (char)std::tolower((unsigned char)c);
+    const std::string all_words = core::ftsQuery(lower);
+    if (all_words.empty() || limit <= 0) return {};
+
+    std::string any_word;
+    std::istringstream words(all_words);
+    for (std::string w; words >> w;) {
+        if (w.size() - 1 < kMinPathWord) continue;   // -1: trailing '*'
+        any_word += (any_word.empty() ? "" : " OR ") + w;
+    }
+
+    std::vector<GraphNode> result;
+    auto match = [&](const std::string& fts) {
+        db_.query(
+            "SELECT g.id,g.path,g.lang,g.context,g.symbols,g.size_bytes,g.file_hash,"
+            "g.updated_at,g.access_count,g.zone,g.parent_id,g.kind,g.symbol_name,"
+            "g.signature,g.line_start,g.line_end,g.body_hash"
+            " FROM graph_fts f JOIN graph_nodes g ON g.id = f.rowid"
+            " WHERE graph_fts MATCH ? AND g.kind='file' ORDER BY bm25(graph_fts) LIMIT ?",
+            {fts, std::to_string(kCandidates)},
+            [&](const core::Row& r) { result.push_back(rowToNode(r)); });
+    };
+    auto foreign = [&](const GraphNode& n) {
+        return !xrefInScope(n.path, root) || xrefVendorPath(n.path) || xrefMetaPath(n.path);
+    };
+    std::unordered_set<std::string> asked;
+    std::istringstream raw(lower);
+    for (std::string w; raw >> w;) asked.insert(w);
+    auto named = [&](const GraphNode& n) {
+        const std::string p = xrefNorm(n.path);
+        const std::string file = p.substr(p.find_last_of('/') + 1);   // npos + 1 == 0
+        return asked.count(file) || asked.count(file.substr(0, file.find_last_of('.')));
+    };
+    try {
+        match(all_words);
+        if (result.empty() && !any_word.empty()) {
+            match("path : (" + any_word + ")");
+            // One shared word is weak evidence: not worth showing foreign files.
+            result.erase(std::remove_if(result.begin(), result.end(), foreign), result.end());
+        }
+    } catch (const core::DbError&) {
+        // graph_fts missing (SQLite built without FTS5): recall shows notes only.
+    }
+    // Stable: bm25 order decides between files of the same class.
+    auto cls = [&](const GraphNode& n) { return (foreign(n) ? 2 : 0) + (named(n) ? 0 : 1); };
+    std::stable_sort(result.begin(), result.end(),
+                     [&](const GraphNode& a, const GraphNode& b) { return cls(a) < cls(b); });
+    if ((int)result.size() > limit) result.resize(limit);
+    return result;
+}
+
 // A5: BFS over inbound edges — who depends on `path`
 std::vector<GraphNode> GraphStore::impact(const std::string& path, int depth,
                                            const std::vector<std::string>& edge_types) {

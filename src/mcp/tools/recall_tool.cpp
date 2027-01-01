@@ -4,6 +4,7 @@
 #include "../../imem/memory_node.hpp"
 #include "../../imem/recall_rerank.hpp"  // 2026-11-01: opt-in "rerank"
 #include "../../core/memory_scope.hpp"   // #292 namespace + trust
+#include "../../graph/file_recall.hpp"    // v2.35: files come from the graph
 #include <algorithm>
 
 namespace icmg::mcp {
@@ -71,7 +72,14 @@ protected:
                 {"untrusted",  core::isUntrusted(n.trust)}
             });
         }
-        return {{"nodes", arr}, {"count", (int)arr.size()}};
+        json out = {{"nodes", arr}, {"count", (int)arr.size()}};
+        if (topic.empty()) {
+            json files = json::array();
+            for (auto& f : graph::recallFiles(db, query))
+                files.push_back({{"path", f.source}, {"context", f.content}});
+            if (!files.empty()) out["files"] = files;
+        }
+        return out;
     }
 };
 

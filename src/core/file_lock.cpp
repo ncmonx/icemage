@@ -47,17 +47,13 @@ FileLock::FileLock(const std::string& path, int wait_ms)
     auto deadline = std::chrono::steady_clock::now()
                   + std::chrono::milliseconds(wait_ms);
     while (true) {
-        // Try create exclusive.
-        std::ofstream f;
+        // "x" fails when the file exists, so two processes cannot both create it.
         std::error_code ec;
-        if (!fs::exists(lock_path_, ec)) {
-            f.open(lock_path_, std::ios::out);
-            if (f) {
-                f << currentPid() << "\n";
-                f.close();
-                acquired_ = true;
-                return;
-            }
+        if (std::FILE* f = std::fopen(lock_path_.c_str(), "wx")) {
+            std::fprintf(f, "%d\n", currentPid());
+            std::fclose(f);
+            acquired_ = true;
+            return;
         }
 
         // Lock exists — check staleness.

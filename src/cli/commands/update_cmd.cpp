@@ -7,6 +7,7 @@
 // Network call via system curl (no libcurl dep). 10s timeout. HTTPS-only.
 // Hard-coded host github.com. No auto-cron — explicit user invocation only.
 
+#include "../../core/proc_tree.hpp"
 #include "../base_command.hpp"
 #include "core/json_safe.hpp"
 #include "../defender_decision.hpp"   // v1.75 #187: idempotent Defender gate
@@ -791,6 +792,7 @@ private:
                                CREATE_NO_WINDOW | DETACHED_PROCESS
                                | CREATE_NEW_PROCESS_GROUP,
                                nullptr, nullptr, &si_s, &pi_s)) {
+                icmg::core::proc_tree::markDetached(pi_s.hProcess, pi_s.dwProcessId);
                 CloseHandle(pi_s.hThread);
                 CloseHandle(pi_s.hProcess);
                 std::cout << "  service: restarted (running new binary)\n";
@@ -1114,6 +1116,7 @@ private:
                                   CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
                                   nullptr, nullptr, &si, &pi);
         if (!ok) return false;
+        icmg::core::proc_tree::markDetached(pi.hProcess, pi.dwProcessId);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
         (void)tag;

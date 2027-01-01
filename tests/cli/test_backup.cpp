@@ -1,6 +1,7 @@
 // Phase 83 T2 — unit tests for backup_cmd helpers.
 // Inline mirrors of static helpers; lifecycle tests use temp dirs.
 #include "../test_main.hpp"
+#include "../../src/core/backup_retention.hpp"
 #include <algorithm>
 #include <chrono>
 #include <ctime>
@@ -269,6 +270,27 @@ TEST("backup: listSnaps sorts chronologically by filename") {
     fs::remove_all(tmp);
 }
 
+
+// Two snapshots in one hour: only the newest survives the normal tiers, which
+// used to delete the snapshot a restore was about to read.
+TEST("backup: retention spares the snapshot being restored and [keep] ones") {
+    using namespace icmg::core;
+    const std::vector<RetentionTier> tiers = {{24, 3600}, {7, 86400}};
+    const std::time_t now = 1000000;
+    std::vector<SnapshotAge> s = {{"c", now - 10, ""}, {"b", now - 20, ""}, {"a", now - 30, ""}};
+
+    auto plain = snapshotsToKeep(s, tiers, now);
+    ASSERT_TRUE(plain[0]);
+    ASSERT_FALSE(plain[1]);
+    ASSERT_FALSE(plain[2]);
+
+    auto restoring = snapshotsToKeep(s, tiers, now, "b");
+    ASSERT_TRUE(restoring[1]);
+    ASSERT_FALSE(restoring[2]);
+
+    s[2].note = std::string(kKeepNotePrefix) + "before cleanup";
+    ASSERT_TRUE(snapshotsToKeep(s, tiers, now)[2]);
+}
 
 #ifndef ICMG_MONO_TEST
 int main() { return icmg::test::run_all(); }
