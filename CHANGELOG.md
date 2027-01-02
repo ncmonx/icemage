@@ -4,6 +4,18 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.35.1
+
+**`icmg recall` is fast again when icmg-service runs as administrator.**
+
+- On Windows, a normal process may not use the rule daemon of an elevated
+  service. Every `recall` and `context` then tried twice to start a second
+  daemon that could not win, and waited about 1.6 s. They now continue at once.
+  Measured with an elevated service: `recall` 1.71 s to 0.23 s, `context`
+  1.76 s to 0.26 s. The permissions of the daemon are unchanged.
+- `icmg rule-daemon start`, `stop` and `status` now say that access is denied
+  in this case, instead of "started" or "not running".
+
 ## v2.35.0
 
 **icmg is light again on large projects.**

@@ -3,6 +3,7 @@
 #include "rule_daemon.hpp"
 #include "../core/exec_utils.hpp"
 #include <nlohmann/json.hpp>
+#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <cstdlib>
@@ -23,7 +24,13 @@ namespace icmg::daemon {
 
 // ---- send/receive ----------------------------------------------------------
 
+// Set by every sendRaw() on this thread; read through accessDenied().
+static thread_local bool t_access_denied = false;
+
+bool RuleDaemonClient::accessDenied() { return t_access_denied; }
+
 std::string RuleDaemonClient::sendRaw(const std::string& json_msg) {
+    t_access_denied = false;
 #ifdef _WIN32
     // v1.13.0: try per-user pipe first, fall back to global name for
     // backward compat with pre-v1.13 servers still running mid-upgrade.
@@ -31,11 +38,16 @@ std::string RuleDaemonClient::sendRaw(const std::string& json_msg) {
     HANDLE h = CreateFileA(name.c_str(), GENERIC_READ | GENERIC_WRITE,
                            0, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
+        // Read the error before the fallback open overwrites it.
+        const bool denied = GetLastError() == ERROR_ACCESS_DENIED;
         h = CreateFileA("\\\\.\\pipe\\icmg-rule-daemon",
                         GENERIC_READ | GENERIC_WRITE,
                         0, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            t_access_denied = denied;
+            return "";
+        }
     }
-    if (h == INVALID_HANDLE_VALUE) return "";
 
     DWORD written = 0;
     if (!WriteFile(h, json_msg.c_str(), (DWORD)json_msg.size(), &written, nullptr)) {
@@ -63,6 +75,7 @@ std::string RuleDaemonClient::sendRaw(const std::string& json_msg) {
     std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
 
     if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+        t_access_denied = (errno == EACCES);
         close(sock);
         return "";
     }
@@ -175,6 +188,9 @@ std::vector<std::string> RuleDaemonClient::daemonSpawnArgv() {
 
 bool RuleDaemonClient::ensureDaemon() {
     if (ping()) return true;
+    // A daemon is up but refuses us (e.g. the service runs elevated and we do
+    // not). A spawned one would lose the singleton, so do not wait for it.
+    if (accessDenied()) return false;
     // Spawn background daemon. Best-effort; fire-and-forget.
     // 2026-07-10: was safeExecShell() with a shell-redirect command string
     // ("start /b icmg rule-daemon start >nul 2>nul") -- fixed to a plain

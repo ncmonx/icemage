@@ -60,6 +60,9 @@ static void removePid() {
     fs::remove(pidFilePath(), ec);
 }
 
+static constexpr const char* kNoAccess =
+    "access is denied (it runs as administrator or as another user)";
+
 class RuleDaemonCommand : public BaseCommand {
 public:
     std::string name()        const override { return "rule-daemon"; }
@@ -107,6 +110,10 @@ public:
                 std::cout << "rule-daemon: already running (pid=" << readPid() << ")\n";
                 return 0;
             }
+            if (RuleDaemonClient::accessDenied()) {
+                std::cout << "rule-daemon: already running, but " << kNoAccess << "\n";
+                return 0;
+            }
 #ifdef _WIN32
             // Spawn detached on Windows via CREATE_NEW_CONSOLE + DETACHED_PROCESS
             STARTUPINFOA si{};
@@ -144,6 +151,10 @@ public:
 
         if (sub == "stop") {
             if (!RuleDaemonClient::ping()) {
+                if (RuleDaemonClient::accessDenied()) {
+                    std::cerr << "rule-daemon: cannot stop it, " << kNoAccess << "\n";
+                    return 1;
+                }
                 std::cout << "rule-daemon: not running\n";
                 removePid();
                 return 0;
@@ -156,9 +167,12 @@ public:
 
         if (sub == "status") {
             bool alive = RuleDaemonClient::ping();
+            bool denied = !alive && RuleDaemonClient::accessDenied();
             int pid = readPid();
             std::cout << "rule-daemon status\n";
-            std::cout << "  running : " << (alive ? "yes" : "no") << "\n";
+            std::cout << "  running : " << (alive || denied ? "yes" : "no");
+            if (denied) std::cout << ", but " << kNoAccess;
+            std::cout << "\n";
             std::cout << "  pid     : " << (pid > 0 ? std::to_string(pid) : "unknown") << "\n";
             std::cout << "  pipe    : " << RuleDaemon::pipeName() << "\n";
             std::cout << "  pid-file: " << pidFilePath() << "\n";
