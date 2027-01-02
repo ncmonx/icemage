@@ -74,6 +74,9 @@ public:
     void upsertEdge(const GraphEdge& edge);
     std::vector<GraphEdge> edgesFrom(int64_t nodeId);
     std::vector<GraphEdge> edgesTo(int64_t nodeId);
+    // Out-edges of many nodes, in node order, with ONE query. Use this instead
+    // of edgesFrom() in a loop when a command needs the whole graph.
+    std::vector<GraphEdge> edgesOf(const std::vector<GraphNode>& nodes);
 
     // Search / traversal
     std::vector<GraphNode> related(const std::string& path, int limit = 10);

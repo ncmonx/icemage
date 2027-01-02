@@ -92,10 +92,9 @@ int Tkil::runFiltered(const std::string& command, bool raw, bool json,
 
     // A7: dry-run mode
     if (dry_run) {
-        static const std::string type_names[] = {
-            "GitLog","Build","Test","Search","Docker","PackageManager","Db","Default"};
-        int idx = (int)type;
-        std::string tname = (idx >= 0 && idx < 8) ? type_names[idx] : "Default";
+        std::ostringstream name;
+        name << type;
+        const std::string tname = name.str();
         std::cout << "Command: " << command << "\n"
                   << "Detected type: " << tname << "\n"
                   << "Filter: " << tname << "Filter\n"

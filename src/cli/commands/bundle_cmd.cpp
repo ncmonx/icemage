@@ -1251,11 +1251,7 @@ public:
         // opt-in Personalized-PageRank ranking (loads full graph; off by default)
         if (pr_rank && candidates.size() > 1) {
             auto prNodes = store.all();
-            std::vector<graph::GraphEdge> prEdges;
-            for (const auto& n : prNodes) {
-                auto ef = store.edgesFrom(n.id);
-                prEdges.insert(prEdges.end(), ef.begin(), ef.end());
-            }
+            auto prEdges = store.edgesOf(prNodes);
             auto seed  = graph::seedFromTask(prNodes, task);
             auto score = graph::personalizedPageRank(prNodes, prEdges, seed);
             std::stable_sort(candidates.begin(), candidates.end(),

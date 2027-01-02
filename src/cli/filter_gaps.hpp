@@ -10,6 +10,7 @@
 // coverage gap surfaces the moment it starts costing tokens -- no human
 // suspicion required.
 #include "../core/db.hpp"
+#include "../tkil/command_shape.hpp"
 #include <algorithm>
 #include <string>
 #include <unordered_map>
@@ -34,6 +35,14 @@ inline std::string filterGapVerb(const std::string& command) {
     std::string c = command;
     auto starts = [&](const char* p) { return c.rfind(p, 0) == 0; };
     if (starts("icmg run ")) c = c.substr(9);
+    // Name the command that ran, not the `bash -c` wrapper or a leading `cd`.
+    std::string inner;
+    if (tkil::unwrapShellC(c, inner)) c = inner;
+    for (auto& p : tkil::splitPipelines(c)) {
+        c = tkil::outputStage(p);  // only setup steps: the last one names it
+        if (!tkil::isSetupStep(p)) break;
+    }
+    c = tkil::normalizeGitFlags(c);
     // Tokenize up to 2 words, honouring a double-quoted first token (so a
     // quoted program path with spaces is not split mid-path).
     std::string first, second;

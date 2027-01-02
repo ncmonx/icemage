@@ -181,6 +181,68 @@ TEST("detector: plain (non-wrapped) command unaffected by wrapper unwrap logic")
     ASSERT_EQ(d.detect("grep -rn foo src/"), CmdType::Search);
 }
 
+// ---- compound commands and pipelines (v2.36 B2) ----------------------------
+// Measured over 30 days: every wrapped call starts with an `export PATH=...;`
+// preamble, and many continue with `cd X &&` or chain several commands. Only
+// the first command used to decide the filter, so a filter could drop the
+// output of the others without a word.
+
+static std::string wrapped(const std::string& inner) {
+    return "\"C:\\Program Files\\Git\\bin\\bash.exe\" -c "
+           "\"export PATH=\\\"/usr/bin:/mingw64/bin:\\$PATH\\\"; " + inner + "\"";
+}
+
+TEST("detector shape: cd and assignment prefixes do not hide the real command") {
+    Detector d;
+    ASSERT_EQ(d.detect(wrapped("cd /c/x && cmake --build build")), CmdType::Build);
+    ASSERT_EQ(d.detect("cd \"/c/my dir\" && grep -rn foo ."), CmdType::Search);
+    ASSERT_EQ(d.detect(wrapped("V=\\\"/c/a; b\\\"; grep -rn foo $V")), CmdType::Search);
+    ASSERT_EQ(d.detect("H=$(git rev-parse HEAD); grep -rn foo ."), CmdType::Search);
+}
+
+TEST("detector shape: git flags inside a wrapper are normalized too") {
+    Detector d;
+    ASSERT_EQ(d.detect(wrapped("git -c safe.directory='*' diff --stat")), CmdType::GitLog);
+}
+
+TEST("detector shape: mixed content commands use the filter that marks its cuts") {
+    Detector d;
+    ASSERT_EQ(d.detect("git diff a.cpp; cat b.cpp"), CmdType::Default);
+    ASSERT_EQ(d.detect("cmake --build build; tail -5 build.log"), CmdType::Default);
+    ASSERT_EQ(d.detect("git log --oneline -3; git diff"), CmdType::Default);
+    ASSERT_EQ(d.detect("gh api x\ngrep -n foo y"), CmdType::Default);
+}
+
+TEST("detector shape: same-kind chains and unknown followers keep their filter") {
+    Detector d;
+    ASSERT_EQ(d.detect("grep -n a x; echo ---; grep -n b y"), CmdType::Search);
+    ASSERT_EQ(d.detect("cmake -B build && cmake --build build"), CmdType::Build);
+    ASSERT_EQ(d.detect("cmake --build build && ctest --test-dir build"), CmdType::Build);
+}
+
+TEST("detector shape: a pipeline is classified by the stage that prints") {
+    Detector d;
+    ASSERT_EQ(d.detect("git diff | grep foo"), CmdType::Search);
+    ASSERT_EQ(d.detect("gh run view 1 --log-failed 2>&1 | grep -i fail | head -40"), CmdType::Search);
+    ASSERT_EQ(d.detect("git log | head -5"), CmdType::GitLog);
+    ASSERT_EQ(d.detect("git diff | wc -l"), CmdType::Default);
+}
+
+TEST("detector shape: operators inside quotes, subshells and heredocs do not split") {
+    Detector d;
+    ASSERT_EQ(d.detect("grep -E \"a|b && c; d\" x"), CmdType::Search);
+    ASSERT_EQ(d.detect("grep -E 'a|cat b; c' x"), CmdType::Search);
+    ASSERT_EQ(d.detect("grep -n foo $(git ls-files; cat list)"), CmdType::Search);
+    ASSERT_EQ(d.detect("python - <<EOF\nx = 1; y = 2\ngit diff\nEOF"), CmdType::Test);
+    ASSERT_EQ(d.detect("find . -name x -exec ls {} \\;"), CmdType::Search);
+}
+
+TEST("detector shape: shell name later in the command does not break unwrapping") {
+    Detector d;
+    ASSERT_EQ(d.detect(wrapped("grep -n foo /c/Temp/bashshape.sh")), CmdType::Search);
+    ASSERT_EQ(d.detect("bash -lc \"grep -rn foo src/\""), CmdType::Search);
+}
+
 // ---- shell-wrapper unwrapping (powershell -File <temp>.ps1) ---------------
 // Root cause (2026-07-08): found while investigating why a sibling project's
 // savings-dashboard still sat at ~33-40% even after the bash -c fix above.

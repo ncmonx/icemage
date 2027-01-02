@@ -3,6 +3,7 @@
 #include "../core/fts_query.hpp"  // v2.0.0 search snapshot (FTS)
 #include <chrono>
 #include <algorithm>
+#include <iterator>
 #include <stack>
 #include <deque>
 #include <unordered_map>
@@ -705,6 +706,29 @@ std::vector<GraphEdge> GraphStore::edgesFrom(int64_t nodeId) {
     db_.query("SELECT src,dst,edge_type,weight,confidence FROM graph_edges WHERE src=?",
               {std::to_string(nodeId)},
               [&](const core::Row& r) { result.push_back(rowToEdge(r)); });
+    return result;
+}
+
+std::vector<GraphEdge> GraphStore::edgesOf(const std::vector<GraphNode>& nodes) {
+    std::unordered_map<int64_t, std::vector<GraphEdge>> bySrc;
+    bySrc.reserve(nodes.size());
+    for (const auto& n : nodes) bySrc[n.id];
+    size_t total = 0;
+    db_.query("SELECT src,dst,edge_type,weight,confidence FROM graph_edges", {},
+              [&](const core::Row& r) {
+                  GraphEdge e = rowToEdge(r);
+                  auto it = bySrc.find(e.src);
+                  if (it == bySrc.end()) return;
+                  it->second.push_back(std::move(e));
+                  ++total;
+              });
+    std::vector<GraphEdge> result;
+    result.reserve(total);
+    for (const auto& n : nodes) {
+        auto& own = bySrc[n.id];
+        std::move(own.begin(), own.end(), std::back_inserter(result));
+        own.clear();
+    }
     return result;
 }
 

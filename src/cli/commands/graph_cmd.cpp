@@ -523,11 +523,7 @@ public:
         auto nodes = store.all();
         if (nodes.empty()) { std::cout << "graph skeleton: empty graph (run `icmg graph update`).\n"; return 0; }
 
-        std::vector<graph::GraphEdge> edges;
-        for (const auto& n : nodes) {
-            auto ef = store.edgesFrom(n.id);
-            edges.insert(edges.end(), ef.begin(), ef.end());
-        }
+        auto edges = store.edgesOf(nodes);
         std::string forTask = flagValue(args, "--for");
         std::map<int64_t,double> score;
         std::set<int64_t> focusAllow;
@@ -574,8 +570,7 @@ public:
         graph::GraphStore store(db);
         auto nodes = store.all();
         if (nodes.empty()) { std::cout << "graph recent: empty graph.\n"; return 0; }
-        std::vector<graph::GraphEdge> edges;
-        for (const auto& n : nodes) { auto ef = store.edgesFrom(n.id); edges.insert(edges.end(), ef.begin(), ef.end()); }
+        auto edges = store.edgesOf(nodes);
         std::string rfor = flagValue(args, "--for");
         auto score = rfor.empty()
             ? graph::pageRank(nodes, edges)
@@ -1443,10 +1438,7 @@ inline void collectFileGraph(graph::GraphStore& store,
     nodes = store.all();
     nodes.erase(std::remove_if(nodes.begin(), nodes.end(),
         [](const graph::GraphNode& n){ return n.kind != "file"; }), nodes.end());
-    for (const auto& n : nodes) {
-        auto fe = store.edgesFrom(n.id);
-        edges.insert(edges.end(), fe.begin(), fe.end());
-    }
+    edges = store.edgesOf(nodes);
 }
 } // namespace
 

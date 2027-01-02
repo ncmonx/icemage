@@ -4,6 +4,26 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.36.0
+
+**icmg notices when it is slow or stuck itself.**
+
+- `icmg doctor` has performance checks: icmg processes that are stuck or
+  suspended, slow recall, and old file copies in memory. It only reports them.
+  `icmg doctor --kill-stuck` stops a stuck `icmg.exe` whose parent is gone.
+- `icmg run` picks its filter from the command that really prints. Before, the
+  first word decided, so `cd src && grep ...` or `bash -c "..."` could get the
+  wrong filter. The search filter now says how many lines it left out; it used
+  to drop lines that were not matches without a word.
+- `icmg find` reads all graph edges with one query instead of one per file or
+  symbol. On the icemage repo it went from about 1.9 s to 1.4 s, with the same
+  results.
+- `icmg update` releases its lock before it starts the new service, which could
+  cause a false "not up after 5000 ms". The updater that is already installed
+  does this update, so the message may appear one last time.
+- New tests fail when recall, context or find become much slower on a project
+  with 30,000 notes and graph nodes.
+
 ## v2.35.3
 
 **`icmg update` leaves temp and system folders alone.**

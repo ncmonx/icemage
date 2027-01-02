@@ -18,6 +18,7 @@
 #include "../../wasm/wasm_runtime.hpp"
 #include "../../core/command_suggest.hpp"   // feature-map M4: near-dup command check
 #include "../registry_docs.hpp"
+#include "../doctor_perf.hpp"                // v2.36: stuck processes, slow recall
 #include "../../core/dll_probe.hpp"          // doctor --deps: name missing module (err126)
 #include "../../core/nul_sweep.hpp"           // doctor: sweep stray `nul` files (2026-07-16)
 #ifdef _WIN32
@@ -29,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -52,9 +54,12 @@ public:
             "  - Stale sayless hook trigger (>30d) when sayless ON\n"
             "  - Strict flag global ON but project hooks not in strict mode\n"
             "  - Missing bundled DLLs next to icmg.exe (Windows)\n"
-            "  - Stray `nul` files (cwd, home, ~/bin) from the daemon redirect bug\n\n"
+            "  - Stray `nul` files (cwd, home, ~/bin) from the daemon redirect bug\n"
+            "  - Stuck icmg/git processes, slow recall, old file copies in memory\n"
+            "    (reported only)\n\n"
             "Options:\n"
             "  --dry-run      Report only; apply no fixes\n"
+            "  --kill-stuck   Also stop stuck icmg processes whose parent is gone\n"
             "  --verbose      Print details for OK checks too\n";
     }
 
@@ -359,6 +364,21 @@ public:
             } else if (verb) {
                 std::cout << "  [ok] [nul] no stray nul files\n";
             }
+        }
+
+        // 9. Is icmg itself slow or stuck? Stopping a process needs --kill-stuck.
+        {
+            std::unique_ptr<core::Db> db;
+            try {
+                const std::string db_path = core::Config::instance().projectDbPath(".");
+                if (fs::exists(db_path)) db = std::make_unique<core::Db>(db_path);
+            } catch (...) {
+                // already reported by the [db] checks above
+            }
+            const PerfReport perf = runPerfChecks(
+                db.get(), !dry && hasFlag(args, "--kill-stuck"), verb, std::cout);
+            issues += perf.issues;
+            fixed += perf.fixed;
         }
 
         // Summary

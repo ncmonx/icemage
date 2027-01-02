@@ -1,4 +1,5 @@
 #include "detector.hpp"
+#include "command_shape.hpp"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -176,112 +177,23 @@ Detector::Detector() {
     };
 }
 
+// Filters that keep only errors/summaries. They may run on a chain with unknown
+// commands, but not on one where another step prints content of its own.
+static bool isNoiseType(CmdType t) {
+    switch (t) {
+        case CmdType::Search: case CmdType::GitLog: case CmdType::Gh:
+        case CmdType::Db:     case CmdType::Default: return false;
+        default: return true;
+    }
+}
+
 CmdType Detector::detect(const std::string& command) const {
-    // Trim leading whitespace
-    std::string cmd = command;
-    while (!cmd.empty() && cmd.front() == ' ') cmd.erase(cmd.begin());
+    std::string cmd = trimSpace(command);
 
-    // Normalize `git <flags> <subcmd>` -> `git <subcmd>` so prefix patterns
-    // like "git status" still match `git -C "path" status --short`.
-    // Strips git-level flags between binary and subcommand:
-    //   -C <path>, -c <key=val>, --git-dir=, --work-tree=, --paginate, --no-pager,
-    //   --bare, --literal-pathspecs, -p
-    {
-        std::string lc = cmd;
-        std::transform(lc.begin(), lc.end(), lc.begin(), ::tolower);
-        if (lc.rfind("git ", 0) == 0) {
-            std::string rest = cmd.substr(4);
-            while (!rest.empty()) {
-                while (!rest.empty() && rest.front() == ' ') rest.erase(rest.begin());
-                if (rest.empty() || rest[0] != '-') break;
-                if (rest.rfind("-C ", 0) == 0 || rest.rfind("-c ", 0) == 0) {
-                    rest.erase(0, 3);
-                    if (!rest.empty() && rest.front() == '"') {
-                        auto end = rest.find('"', 1);
-                        rest = (end == std::string::npos) ? "" : rest.substr(end + 1);
-                    } else {
-                        auto sp = rest.find(' ');
-                        rest = (sp == std::string::npos) ? "" : rest.substr(sp);
-                    }
-                    continue;
-                }
-                if (rest.rfind("--git-dir=", 0) == 0
-                 || rest.rfind("--work-tree=", 0) == 0
-                 || rest.rfind("--namespace=", 0) == 0) {
-                    auto sp = rest.find(' ');
-                    rest = (sp == std::string::npos) ? "" : rest.substr(sp);
-                    continue;
-                }
-                if (rest.rfind("--paginate", 0) == 0
-                 || rest.rfind("--no-pager", 0) == 0
-                 || rest.rfind("--literal-pathspecs", 0) == 0
-                 || rest.rfind("--bare", 0) == 0
-                 || rest.rfind("-p ", 0) == 0
-                 || rest == "-p") {
-                    auto sp = rest.find(' ');
-                    rest = (sp == std::string::npos) ? "" : rest.substr(sp);
-                    continue;
-                }
-                break;  // unknown flag — stop normalizing
-            }
-            while (!rest.empty() && rest.front() == ' ') rest.erase(rest.begin());
-            if (!rest.empty()) cmd = "git " + rest;
-        }
-    }
-
-    // 2026-07-07: unwrap shell-wrapper commands (`bash -c "..."`,
-    // `sh -c "..."`, incl. full interpreter paths like
-    // `"C:\Program Files\Git\bin\bash.exe" -c "..."`) so the REAL inner
-    // command gets classified instead of falling through to Default every
-    // time. Root cause: prefix-matching below only ever saw the wrapper's
-    // own start (the interpreter path), never the command it actually runs.
-    // Confirmed in production: 2206 invocations of this exact shape, 8.3MB
-    // raw, only 1.2% filtered. Also strips a leading `export VAR=...;`
-    // preamble (the exact production shape) before pattern matching.
-    {
-        std::string lc = cmd;
-        std::transform(lc.begin(), lc.end(), lc.begin(), ::tolower);
-        // Find `-c ` after an interpreter name (bash/sh/zsh), regardless of
-        // how much path precedes it (quoted or not).
-        auto isShellInterpreter = [](const std::string& low) {
-            static const char* kNames[] = {"bash", "sh", "zsh", "dash"};
-            for (auto* n : kNames) {
-                size_t pos = low.rfind(n);
-                if (pos == std::string::npos) continue;
-                size_t end = pos + std::strlen(n);
-                // must be at a path/word boundary: preceded by / \ " or start,
-                // followed by .exe", " -c, or end-of-word.
-                bool boundary_before = (pos == 0) || low[pos-1] == '/' ||
-                                        low[pos-1] == '\\' || low[pos-1] == '"';
-                bool boundary_after = (end < low.size()) &&
-                    (low.compare(end, 4, ".exe") == 0 || low[end] == ' ' || low[end] == '"');
-                if (boundary_before && boundary_after) return true;
-            }
-            return false;
-        };
-        if (isShellInterpreter(lc)) {
-            size_t cpos = lc.find(" -c ");
-            if (cpos != std::string::npos) {
-                std::string rest = cmd.substr(cpos + 4);
-                while (!rest.empty() && (rest.front() == ' ' || rest.front() == '"'))
-                    rest.erase(rest.begin());
-                while (!rest.empty() && (rest.back() == ' ' || rest.back() == '"'))
-                    rest.pop_back();
-                // Strip a leading `export VAR="...";` preamble (possibly
-                // several, semicolon-separated) to reach the real command.
-                for (;;) {
-                    std::string trimmed = rest;
-                    while (!trimmed.empty() && trimmed.front() == ' ') trimmed.erase(trimmed.begin());
-                    if (trimmed.rfind("export ", 0) != 0) { rest = trimmed; break; }
-                    size_t semi = trimmed.find(';');
-                    if (semi == std::string::npos) { rest = ""; break; }
-                    rest = trimmed.substr(semi + 1);
-                }
-                while (!rest.empty() && rest.front() == ' ') rest.erase(rest.begin());
-                if (!rest.empty()) cmd = rest;
-            }
-        }
-    }
+    // 2026-07-07: classify what a shell wrapper runs, not the wrapper itself
+    // (`"C:\\Program Files\\Git\\bin\\bash.exe" -c "..."`).
+    std::string inner;
+    if (unwrapShellC(cmd, inner)) cmd = inner;
 
     // 2026-07-08: unwrap `powershell`/`pwsh -File <script>` wrappers by
     // reading the SCRIPT's content and classifying that instead. Found while
@@ -331,7 +243,7 @@ CmdType Detector::detect(const std::string& command) const {
                             while (start < script.size() && (script[start] == ' ' || script[start] == '\n' || script[start] == '\r'))
                                 ++start;
                             if (start > 0) script.erase(0, start);
-                            if (!script.empty()) cmd = script;
+                            if (!script.empty()) return classifyStage(script).first;
                         }
                     }
                 }
@@ -339,19 +251,33 @@ CmdType Detector::detect(const std::string& command) const {
         }
     }
 
-    for (auto& p : patterns_) {
-        // Prefix match (case-insensitive check via lowercase compare)
-        std::string low_cmd = cmd;
-        std::transform(low_cmd.begin(), low_cmd.end(), low_cmd.begin(), ::tolower);
-        std::string low_pat = p.prefix;
-        std::transform(low_pat.begin(), low_pat.end(), low_pat.begin(), ::tolower);
-
-        if (low_cmd.rfind(low_pat, 0) == 0) return p.type;
-        // Also check if prefix appears after 'sudo ', 'time ', etc.
-        if (low_cmd.rfind("sudo " + low_pat, 0) == 0) return p.type;
-        if (low_cmd.rfind("time " + low_pat, 0) == 0) return p.type;
+    // v2.36 B2: every step of a chain counts. A filter built for one command
+    // must not run over the output of another: it would drop it silently. Mixed
+    // chains use Default, which marks every cut.
+    bool found = false;
+    int steps = 0;
+    CmdType type = CmdType::Default;
+    for (auto& p : splitPipelines(cmd)) {
+        if (isSetupStep(p)) continue;
+        auto [t, known] = classifyStage(outputStage(p));
+        ++steps;
+        if (!found) { type = t; found = true; continue; }
+        if (t == type || (isNoiseType(type) && (!known || isNoiseType(t)))) continue;
+        return CmdType::Default;
     }
-    return CmdType::Default;
+    // The git filter picks ONE format (log, diff, status) for all the output.
+    if (steps > 1 && type == CmdType::GitLog) return CmdType::Default;
+    return type;
+}
+
+std::pair<CmdType, bool> Detector::classifyStage(const std::string& stage) const {
+    const std::string low = lowerAscii(normalizeGitFlags(stage));
+    for (auto& p : patterns_) {
+        const std::string pat = lowerAscii(p.prefix);
+        if (low.rfind(pat, 0) == 0 || low.rfind("sudo " + pat, 0) == 0 || low.rfind("time " + pat, 0) == 0)
+            return {p.type, true};
+    }
+    return {CmdType::Default, false};
 }
 
 } // namespace icmg::tkil

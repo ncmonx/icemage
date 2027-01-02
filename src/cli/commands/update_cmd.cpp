@@ -18,6 +18,7 @@
 #include "../../core/db.hpp"
 #include "../../core/path_utils.hpp"
 #include "../../core/update_lock.hpp"   // v1.78.4: shared lock helpers
+#include "../service_restart.hpp"     // service restart after the swap
 #include "../hook_refresh.hpp"       // #279: hook refresh never imports/slims user docs
 #include "../../core/process_stop.hpp"
 #include "../../core/service_loop.hpp"  // servicePidPath
@@ -782,64 +783,60 @@ private:
         // on failure but not a hard error.
 #ifdef _WIN32
         {
-            // A service we could not stop (started as Administrator) is still
-            // the one in the pid file; only a different live PID is a restart.
-            auto servicePid = [] {
+            ServiceRestartOps ops;
+            ops.readPid = [] {
                 long long pid = 0;
                 std::ifstream f(core::servicePidPath());
                 f >> pid;
                 return pid;
             };
-            const long long old_pid = servicePid();
-            const bool old_alive = core::processRunning(old_pid);
-            std::string svc_cmd = "\"" + self.string() + "\" service start";
-            std::vector<char> buf(svc_cmd.begin(), svc_cmd.end());
-            buf.push_back('\0');
-            STARTUPINFOA si_s{}; si_s.cb = sizeof(si_s);
-            si_s.dwFlags = STARTF_USESHOWWINDOW;
-            si_s.wShowWindow = SW_HIDE;
-            PROCESS_INFORMATION pi_s{};
-            if (icmg::core::createProcessUtf8(self.string().c_str(), buf.data(),
-                               nullptr, nullptr, FALSE,
-                               CREATE_NO_WINDOW | DETACHED_PROCESS
-                               | CREATE_NEW_PROCESS_GROUP,
-                               nullptr, nullptr, &si_s, &pi_s)) {
+            ops.isAlive = [](long long pid) { return core::processRunning(pid); };
+            ops.sleepMs = [](int ms) { Sleep(static_cast<DWORD>(ms)); };
+            ops.spawnStart = [&self] {
+                std::string svc_cmd = "\"" + self.string() + "\" service start";
+                std::vector<char> buf(svc_cmd.begin(), svc_cmd.end());
+                buf.push_back('\0');
+                STARTUPINFOA si_s{}; si_s.cb = sizeof(si_s);
+                si_s.dwFlags = STARTF_USESHOWWINDOW;
+                si_s.wShowWindow = SW_HIDE;
+                PROCESS_INFORMATION pi_s{};
+                if (!icmg::core::createProcessUtf8(self.string().c_str(), buf.data(),
+                                   nullptr, nullptr, FALSE,
+                                   CREATE_NO_WINDOW | DETACHED_PROCESS
+                                   | CREATE_NEW_PROCESS_GROUP,
+                                   nullptr, nullptr, &si_s, &pi_s))
+                    return false;
                 icmg::core::proc_tree::markDetached(pi_s.hProcess, pi_s.dwProcessId);
                 CloseHandle(pi_s.hThread);
                 CloseHandle(pi_s.hProcess);
-                // v1.21.5: wait for new service to write its pidfile so the
-                // user's NEXT `icmg <cmd>` invocation lands on the fresh
-                // service rather than racing the spawn. Max 5s, then proceed.
-                int waited = 0;
-                long long new_pid = 0;
-                for (;; waited += 200) {
-                    new_pid = servicePid();
-                    if (new_pid != old_pid && core::processRunning(new_pid)) break;
-                    new_pid = 0;
-                    if (waited >= 5000) break;
-                    Sleep(200);
-                }
-                if (new_pid > 0) {
-                    std::cout << "  service: restarted on the new binary (PID " << new_pid
-                              << ", ready after " << waited << " ms)\n";
-                } else if (old_alive && core::processRunning(old_pid)) {
-                    std::cerr << "  service: the OLD service is still running (PID " << old_pid
+                return true;
+            };
+
+            // Releases updating.lock first, then waits for the new pidfile so the
+            // user's NEXT `icmg <cmd>` lands on the fresh service.
+            const ServiceRestartResult sr = restartServiceAfterSwap(ops);
+            switch (sr.state) {
+                case ServiceRestart::Restarted:
+                    std::cout << "  service: restarted on the new binary (PID " << sr.pid
+                              << ", ready after " << sr.waited_ms << " ms)\n";
+                    break;
+                case ServiceRestart::OldStillRunning:
+                    std::cerr << "  service: the OLD service is still running (PID " << sr.pid
                               << ").\n  Run `icmg service stop` from an elevated terminal, then"
                                  " `icmg service start` from a normal one.\n";
-                } else {
-                    std::cerr << "  service: not up after " << waited
+                    break;
+                case ServiceRestart::NotUp:
+                    std::cerr << "  service: not up after " << sr.waited_ms
                               << " ms; check `icmg service status`\n";
-                }
-            } else {
-                std::cerr << "  service: restart failed; run `icmg service start` manually\n";
+                    break;
+                case ServiceRestart::SpawnFailed:
+                    std::cerr << "  service: restart failed; run `icmg service start` manually\n";
+                    break;
             }
         }
+#else
+        clearUpdatingLock();   // no service restart here; the swap is done
 #endif
-
-        // v1.21.5: clear updating.lock so auto-spawn paths resume working.
-        // Done AFTER service-ready verification so the brief window between
-        // service-start and pidfile-write is also protected.
-        clearUpdatingLock();
 
         // v1.75 (#187): re-adding the Defender exclusion on EVERY upgrade poked
         // Defender into a full-volume scan that opened unrelated drives (subst B:).

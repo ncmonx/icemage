@@ -47,7 +47,24 @@ int toInt(const std::string& s) {
     try { return std::stoi(s); } catch (...) { return 0; }
 }
 
+// Rows the cleanup may delete, for every account: derived rows, not anyone's
+// notes. Pinned or raised rows are left out.
+std::vector<std::string> removableCopyIds(core::Db& db) {
+    core::SeeAllAuthorsScope all_authors(true);
+    std::vector<std::string> ids;
+    db.query("SELECT id, topic, content, keywords, pinned, importance"
+             " FROM " ICMG_VISIBLE_MEMORY " WHERE topic LIKE 'graph %'", {},
+             [&](const core::Row& r) {
+                 if (r.size() < 6 || !isGraphCopy(r[1], r[2], r[3])) return;
+                 if (toInt(r[4]) != 0 || toInt(r[5]) > kSyncImportance) return;
+                 ids.push_back(r[0]);
+             });
+    return ids;
+}
+
 }  // namespace
+
+int countGraphCopies(core::Db& db) { return (int)removableCopyIds(db).size(); }
 
 bool isGraphCopy(const std::string& topic, const std::string& content,
                  const std::string& keywords) {
@@ -73,16 +90,7 @@ std::string copyCleanupBackupPath(const std::string& project_db_path) {
 CopyCleanup removeGraphCopies(core::Db& db, const std::string& backup_path) {
     CopyCleanup out;
     try {
-        // Derived rows, not anyone's notes: clean them for every account.
-        core::SeeAllAuthorsScope all_authors(true);
-        std::vector<std::string> ids;
-        db.query("SELECT id, topic, content, keywords, pinned, importance"
-                 " FROM " ICMG_VISIBLE_MEMORY " WHERE topic LIKE 'graph %'", {},
-                 [&](const core::Row& r) {
-                     if (r.size() < 6 || !isGraphCopy(r[1], r[2], r[3])) return;
-                     if (toInt(r[4]) != 0 || toInt(r[5]) > kSyncImportance) return;
-                     ids.push_back(r[0]);
-                 });
+        const std::vector<std::string> ids = removableCopyIds(db);
         if (ids.empty()) return out;
 
         fs::create_directories(fs::path(backup_path).parent_path());
