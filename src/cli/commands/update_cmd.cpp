@@ -18,7 +18,9 @@
 #include "../../core/db.hpp"
 #include "../../core/path_utils.hpp"
 #include "../../core/update_lock.hpp"   // v1.78.4: shared lock helpers
-#include "../init_imports.hpp"       // #279: hook refresh never imports/slims user docs
+#include "../hook_refresh.hpp"       // #279: hook refresh never imports/slims user docs
+#include "../../core/process_stop.hpp"
+#include "../../core/service_loop.hpp"  // servicePidPath
 #include <nlohmann/json.hpp>
 #include <iostream>
 #include <fstream>
@@ -780,6 +782,16 @@ private:
         // on failure but not a hard error.
 #ifdef _WIN32
         {
+            // A service we could not stop (started as Administrator) is still
+            // the one in the pid file; only a different live PID is a restart.
+            auto servicePid = [] {
+                long long pid = 0;
+                std::ifstream f(core::servicePidPath());
+                f >> pid;
+                return pid;
+            };
+            const long long old_pid = servicePid();
+            const bool old_alive = core::processRunning(old_pid);
             std::string svc_cmd = "\"" + self.string() + "\" service start";
             std::vector<char> buf(svc_cmd.begin(), svc_cmd.end());
             buf.push_back('\0');
@@ -795,23 +807,28 @@ private:
                 icmg::core::proc_tree::markDetached(pi_s.hProcess, pi_s.dwProcessId);
                 CloseHandle(pi_s.hThread);
                 CloseHandle(pi_s.hProcess);
-                std::cout << "  service: restarted (running new binary)\n";
-
                 // v1.21.5: wait for new service to write its pidfile so the
                 // user's NEXT `icmg <cmd>` invocation lands on the fresh
                 // service rather than racing the spawn. Max 5s, then proceed.
-                const char* prof = std::getenv("USERPROFILE");
-                if (prof && *prof) {
-                    fs::path pidf = fs::path(prof) / ".icmg" / "service.pid";
-                    int waited = 0;
-                    while (waited < 5000 && !fs::exists(pidf)) {
-                        Sleep(200);
-                        waited += 200;
-                    }
-                    if (fs::exists(pidf)) {
-                        std::cout << "  service: ready after "
-                                  << waited << " ms\n";
-                    }
+                int waited = 0;
+                long long new_pid = 0;
+                for (;; waited += 200) {
+                    new_pid = servicePid();
+                    if (new_pid != old_pid && core::processRunning(new_pid)) break;
+                    new_pid = 0;
+                    if (waited >= 5000) break;
+                    Sleep(200);
+                }
+                if (new_pid > 0) {
+                    std::cout << "  service: restarted on the new binary (PID " << new_pid
+                              << ", ready after " << waited << " ms)\n";
+                } else if (old_alive && core::processRunning(old_pid)) {
+                    std::cerr << "  service: the OLD service is still running (PID " << old_pid
+                              << ").\n  Run `icmg service stop` from an elevated terminal, then"
+                                 " `icmg service start` from a normal one.\n";
+                } else {
+                    std::cerr << "  service: not up after " << waited
+                              << " ms; check `icmg service status`\n";
                 }
             } else {
                 std::cerr << "  service: restart failed; run `icmg service start` manually\n";
@@ -889,6 +906,7 @@ private:
         }
 
         // Auto-refresh hooks for any project context: .icmg/, .claude/hooks/, or .claude/settings.local.json.
+        fs::path refreshed_cwd;   // set once the current project is done
         {
             auto cwd = fs::current_path();
             bool is_project = fs::exists(cwd / ".icmg")
@@ -896,21 +914,13 @@ private:
                            || fs::exists(cwd / ".claude" / "settings.local.json");
             if (is_project) {
                 std::cout << "Refreshing project hooks...\n";
-                // v1.18.1: ICMG_NO_AUTOSPAWN prevents exec_client from
-                // triggering service spawn during update fan-out (caused
-                // bloat — 32+ stuck icmg-core procs).
-#ifdef _WIN32
-                std::string cmd = "set ICMG_NO_AUTOSPAWN=1 && \""
-                                + self.string() + "\" init " + kUpdateInitRefreshFlags;
-#else
-                std::string cmd = "ICMG_NO_AUTOSPAWN=1 \""
-                                + self.string() + "\" init " + kUpdateInitRefreshFlags;
-#endif
-                auto res = core::safeExecShell(cmd, false, 15000);
+                auto res = refreshProjectHooks(self.string(), cwd.string(),
+                                               HookRefreshScope::CurrentProject, false);
                 if (res.exit_code == 0) {
+                    refreshed_cwd = cwd;
                     std::cout << "  Hooks refreshed (CLAUDE.md / AGENTS.md left untouched).\n\n";
                 } else {
-                    std::cerr << "  Hook refresh skipped (exit=" << res.exit_code << ").\n";
+                    std::cerr << "  Hook refresh FAILED (" << execFailureReason(res) << ").\n";
                 }
             } else {
                 std::cout << "  Tip: run `icmg update --apply` from a project directory to auto-refresh hooks.\n";
@@ -931,31 +941,28 @@ private:
                     if (!proj_paths.empty()) {
                         std::cout << "Refreshing hooks in " << proj_paths.size()
                                   << " registered project(s)...\n";
+                        // The service trigger is per user: one refresh is enough.
+                        bool service_done = !refreshed_cwd.empty();
                         for (auto& p : proj_paths) {
-                            if (!fs::exists(p) || !fs::exists(fs::path(p) / ".icmg")) continue;
-#ifdef _WIN32
-                            // v1.18.1: ICMG_NO_AUTOSPAWN prevents fan-out
-                            // service spawn cascade (bloat fix).
-                            std::string cmd = "set ICMG_NO_AUTOSPAWN=1 && "
-                                              "cd /d \"" + p + "\" && \""
-                                           + self.string()
-                                           + "\" init " + kUpdateInitRefreshFlags + " "
-                                             "--no-backup --no-maintain --no-mirror "
-                                             "--no-sentinel --no-auto-upgrade";
-#else
-                            std::string cmd = "ICMG_NO_AUTOSPAWN=1 "
-                                              "cd \"" + p + "\" && \""
-                                           + self.string()
-                                           + "\" init " + kUpdateInitRefreshFlags + " "
-                                             "--no-backup --no-maintain --no-mirror "
-                                             "--no-sentinel --no-auto-upgrade";
-#endif
-                            auto res = core::safeExecShell(cmd, false, 20000);
-                            std::cout << "  " << p << ": "
-                                      << (res.exit_code == 0 ? "OK" : "skipped") << "\n";
+                            std::error_code pec;
+                            if (!fs::exists(p, pec) || !fs::exists(fs::path(p) / ".icmg", pec)) continue;
+                            if (!refreshed_cwd.empty() && fs::equivalent(p, refreshed_cwd, pec)) continue;
+                            auto res = refreshProjectHooks(self.string(), p,
+                                                           HookRefreshScope::OtherProject,
+                                                           service_done);
+                            if (res.exit_code == 0) {
+                                service_done = true;
+                                std::cout << "  " << p << ": OK\n";
+                            } else {
+                                std::cout << "  " << p << ": FAILED ("
+                                          << execFailureReason(res) << ")\n";
+                            }
                         }
                     }
-                } catch (...) {}
+                } catch (const std::exception& e) {
+                    std::cerr << "  Project list unreadable, other projects not refreshed: "
+                              << e.what() << "\n";
+                }
             }
         }
 

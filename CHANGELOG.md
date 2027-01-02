@@ -4,6 +4,21 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.35.2
+
+**`icmg update` refreshes hooks in your other projects again, and
+`icmg service stop` tells the truth.**
+
+- On Windows with bash installed, `icmg update --apply` reported every other
+  registered project as "skipped": the command was written for cmd.exe but ran
+  in bash. It now runs without a shell, and a failure shows its reason. The
+  time limit per project is 60 s (was 15 to 20 s).
+- `icmg service stop` and `start` check that the old process is really gone.
+  If access is denied or it is still running, they say so and return 1. A stale
+  PID file that points at another program no longer stops that program.
+- `icmg update` names the PID of the new service, or says that the old one is
+  still running, instead of always printing "restarted".
+
 ## v2.35.1
 
 **`icmg recall` is fast again when icmg-service runs as administrator.**

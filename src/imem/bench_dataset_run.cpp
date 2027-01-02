@@ -24,6 +24,8 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "../core/scoped_env.hpp"
+
 namespace icmg::imem {
 
 namespace {
@@ -32,23 +34,6 @@ constexpr const char* kBenchTopic = "bench";
 constexpr const char* kBenchZone  = "bench";
 constexpr const char* kBenchSha   = "bench";   // non-empty: skip .git provenance walk
 
-// Set an env var for the duration of a run, restore the caller's value after.
-struct ScopedEnv {
-    std::string name, prev; bool had = false;
-    ScopedEnv(const char* n, const char* v) : name(n) {
-        if (const char* p = std::getenv(n)) { prev = p; had = true; }
-        set(v);
-    }
-    ~ScopedEnv() { set(had ? prev : std::string()); }
-    void set(const std::string& v) const {
-#ifdef _WIN32
-        _putenv_s(name.c_str(), v.c_str());
-#else
-        if (v.empty()) unsetenv(name.c_str()); else setenv(name.c_str(), v.c_str(), 1);
-#endif
-    }
-};
-
 // Throwaway-brain isolation:
 //  - ICMG_ATOMIZE=0: async atomization is pointless here.
 //  - ICMG_NO_DAEMON=1: every store() flushes the recall cache, which is a pipe
@@ -56,8 +41,8 @@ struct ScopedEnv {
 //    made a 1-corpus LoCoMo run 5m26s instead of 5.5s (2026-10-30), and it
 //    also flushed the USER's live daemon cache -- a side effect on real state.
 struct BenchIsolation {
-    ScopedEnv atomize{"ICMG_ATOMIZE", "0"};
-    ScopedEnv noDaemon{"ICMG_NO_DAEMON", "1"};
+    core::ScopedEnv atomize{"ICMG_ATOMIZE", "0"};
+    core::ScopedEnv noDaemon{"ICMG_NO_DAEMON", "1"};
 };
 
 }  // namespace

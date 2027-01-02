@@ -13,14 +13,12 @@
 // Registry<BaseCommand>::create → zero subprocess fork → no popup flash.
 
 #include "../base_command.hpp"
-#ifndef _WIN32
-#include <unistd.h>   // usleep on POSIX
-#endif
 #include "../../core/registry.hpp"
 #include "../../core/path_utils.hpp"
 #include "../../core/service_loop.hpp"
 #include "../../core/service_install.hpp"
 #include "../../core/exec_utils.hpp"
+#include "../../core/process_stop.hpp"
 #include "../../core/spawn_detached.hpp"   // v2.34.11: handle-free service spawn
 
 #include <nlohmann/json.hpp>
@@ -31,12 +29,6 @@
 #include <iostream>
 #include <sstream>
 #include <string>
-
-#ifdef _WIN32
-#  include <windows.h>
-#else
-#  include <signal.h>
-#endif
 
 namespace fs = std::filesystem;
 using nlohmann::json;
@@ -89,31 +81,17 @@ private:
         // `update --apply` left the OLD pid still running — popup-killer
         // thread + cron tick + exec_server pipe all stayed on the stale
         // binary until next user logon.
-        fs::path pidf = core::servicePidPath();
-        if (fs::exists(pidf)) {
-            std::ifstream f(pidf);
-            long long pid = 0;
-            f >> pid;
-            f.close();
-            if (pid > 0) {
-#ifdef _WIN32
-                std::string kc = core::suppressStderr("taskkill /PID " + std::to_string(pid) + " /F >/dev/null");
-#else
-                std::string kc = "kill -TERM " + std::to_string(pid) + " 2>/dev/null";
-#endif
-                (void)core::safeExecShell(kc, false, 5000);
-                std::cout << "icmg service: stopped old PID " << pid << "\n";
-                // Pause so mutex + pidfile release before replacement
-                // tries to acquire them.
-#ifdef _WIN32
-                Sleep(500);
-#else
-                usleep(500000);
-#endif
-                std::error_code rc;
-                fs::remove(pidf, rc);
-            }
+        // v2.35.2: a service we cannot stop keeps the mutex, so a new one would
+        // exit at once. Say so instead of claiming a restart.
+        int64_t pid = 0;
+        const core::StopState st =
+            core::stopFromPidFile(core::servicePidPath(), kServiceImagePrefix, pid);
+        if (isStillThere(st)) {
+            reportStillThere(st, pid);
+            return 1;
         }
+        if (st == core::StopState::Stopped)
+            std::cout << "icmg service: stopped old PID " << pid << "\n";
 
         // Spawn THIS binary's `service run` fully detached. v2.34.11: was
         // `cmd /c start /B icmg service run` via safeExecShell, which (a) let
@@ -130,23 +108,48 @@ private:
     }
 
     int doStop() {
-        fs::path pidf = core::servicePidPath();
-        if (!fs::exists(pidf)) {
-            std::cout << "icmg service: not running (no PID file)\n";
-            return 0;
+        int64_t pid = 0;
+        const core::StopState st =
+            core::stopFromPidFile(core::servicePidPath(), kServiceImagePrefix, pid);
+        switch (st) {
+            case core::StopState::Stopped:
+                std::cout << "icmg service: stopped PID " << pid << "\n";
+                return 0;
+            case core::StopState::NotRunning:
+                std::cout << "icmg service: not running"
+                          << (pid > 0 ? " (removed stale PID file)" : " (no PID file)") << "\n";
+                return 0;
+            case core::StopState::NotOurs:
+                std::cout << "icmg service: not running (PID " << pid
+                          << " now belongs to another program; left alone)\n";
+                return 0;
+            case core::StopState::BadPidFile:
+                std::cerr << "icmg service: bad PID file\n";
+                return 1;
+            case core::StopState::Denied:
+            case core::StopState::StillRunning:
+                break;
         }
-        std::ifstream f(pidf);
-        long long pid = 0;
-        f >> pid;
-        if (pid <= 0) { std::cerr << "icmg service: bad PID file\n"; return 1; }
-#ifdef _WIN32
-        std::string cmd = "taskkill /PID " + std::to_string(pid) + " /F";
-#else
-        std::string cmd = "kill -TERM " + std::to_string(pid);
-#endif
-        (void)core::safeExecShell(cmd, false, 5000);
-        std::cout << "icmg service: signaled PID " << pid << "\n";
-        return 0;
+        reportStillThere(st, pid);
+        return 1;
+    }
+
+    // Service programs are icmg / icmg-core (.exe).
+    static constexpr const char* kServiceImagePrefix = "icmg";
+
+    static bool isStillThere(core::StopState st) {
+        return st == core::StopState::Denied || st == core::StopState::StillRunning;
+    }
+
+    static void reportStillThere(core::StopState st, int64_t pid) {
+        std::cerr << "icmg service: PID " << pid << " is still running";
+        if (st == core::StopState::Denied)
+            std::cerr << " (access denied: it was started with higher rights).\n"
+                         "  Run `icmg service stop` from an elevated terminal";
+        else
+            std::cerr << " after " << core::kProcessStopWaitMs / 1000 << " s.\n"
+                         "  Check again with `icmg service status`";
+        std::cerr << ".\n";
     }
 
     int doStatus() {
@@ -159,20 +162,7 @@ private:
         { std::ifstream f(pidf); f >> pid; }
         // v1.18.0: validate PID alive — pidfile alone is false positive
         // after taskkill / crash.
-        bool alive = false;
-#ifdef _WIN32
-        if (pid > 0) {
-            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
-            if (h) {
-                DWORD ec = 0;
-                if (GetExitCodeProcess(h, &ec) && ec == STILL_ACTIVE) alive = true;
-                CloseHandle(h);
-            }
-        }
-#else
-        if (pid > 0) alive = (kill((pid_t)pid, 0) == 0);
-#endif
-        if (!alive) {
+        if (!core::processRunning(pid)) {
             std::cout << "  running: no (stale pidfile pid=" << pid << ")\n";
             std::error_code ec;
             fs::remove(pidf, ec);
