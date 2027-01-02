@@ -104,6 +104,29 @@ TEST("hook_refresh: argv keeps the exe whole and never imports") {
     ASSERT_TRUE(has(other, "--no-auto-upgrade"));
 }
 
+TEST("hook_refresh: temp and system folders are skipped, real projects are not") {
+    const SkipRoots roots{{"C:\\Users\\me\\AppData\\Local\\Temp\\"}, {"C:\\Windows"}};
+    const std::string temp = "temporary folder", sys = "system folder", none;
+    ASSERT_EQ(refreshSkipReason("C:/Users/me/AppData/Local/Temp/proj", roots), temp);
+    ASSERT_EQ(refreshSkipReason("c:/users/ME/appdata/local/temp", roots), temp);
+    ASSERT_EQ(refreshSkipReason("C:/Temp", roots), temp);
+    ASSERT_EQ(refreshSkipReason("D:\\tmp\\n4-live", roots), temp);
+    ASSERT_EQ(refreshSkipReason("/tmp/x", roots), temp);
+    ASSERT_EQ(refreshSkipReason("C:/Windows/System32", roots), sys);
+    // Similar names and deeper temp folders are ordinary projects.
+    ASSERT_EQ(refreshSkipReason("C:/WindowsApp", roots), none);
+    ASSERT_EQ(refreshSkipReason("C:/Temperature/app", roots), none);
+    ASSERT_EQ(refreshSkipReason("D:/work/temp/app", roots), none);
+    ASSERT_EQ(refreshSkipReason("C:/Users/me/AppData/Local/Temp2/app", roots), none);
+    ASSERT_EQ(refreshSkipReason("D:/Data Kerja/ES/Emas Tidar", roots), none);
+}
+
+TEST("hook_refresh: this machine's temp folder is recognised") {
+    SpacedDir dir;
+    ASSERT_EQ(refreshSkipReason(fs::canonical(dir.path).string(), machineSkipRoots()),
+              std::string("temporary folder"));
+}
+
 TEST("hook_refresh: failure reason prefers the last stderr line") {
     icmg::core::ExecResult r;
     r.exit_code = 2;

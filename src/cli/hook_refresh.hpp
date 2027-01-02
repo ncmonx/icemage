@@ -22,6 +22,20 @@ enum class HookRefreshScope {
     OtherProject,    // project files only
 };
 
+// Places where a registered "project" is a leftover, not something to refresh.
+struct SkipRoots {
+    std::vector<std::string> temp;    // temp folders of this user
+    std::vector<std::string> system;  // folders owned by the OS
+};
+
+// The roots of this machine.
+SkipRoots machineSkipRoots();
+
+// Why the fan-out leaves `path` alone: "temporary folder", "system folder", or
+// "" to refresh it. A top-level Temp / tmp folder (C:/Temp, D:/tmp, /tmp) counts
+// as temporary; a deeper folder that merely has that name does not.
+std::string refreshSkipReason(const std::string& path, const SkipRoots& roots);
+
 using EnvList = std::vector<std::pair<std::string, std::string>>;
 
 std::vector<std::string> hookRefreshArgv(const std::string& exe, HookRefreshScope scope);

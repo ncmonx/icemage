@@ -939,14 +939,16 @@ private:
                         if (!row.empty()) proj_paths.push_back(row[0]);
                     });
                     if (!proj_paths.empty()) {
-                        std::cout << "Refreshing hooks in " << proj_paths.size()
-                                  << " registered project(s)...\n";
+                        std::cout << "Refreshing hooks in registered projects...\n";
+                        const SkipRoots skip_roots = machineSkipRoots();
+                        int temp_or_system = 0;
                         // The service trigger is per user: one refresh is enough.
                         bool service_done = !refreshed_cwd.empty();
                         for (auto& p : proj_paths) {
                             std::error_code pec;
                             if (!fs::exists(p, pec) || !fs::exists(fs::path(p) / ".icmg", pec)) continue;
                             if (!refreshed_cwd.empty() && fs::equivalent(p, refreshed_cwd, pec)) continue;
+                            if (!refreshSkipReason(p, skip_roots).empty()) { ++temp_or_system; continue; }
                             auto res = refreshProjectHooks(self.string(), p,
                                                            HookRefreshScope::OtherProject,
                                                            service_done);
@@ -958,6 +960,9 @@ private:
                                           << execFailureReason(res) << ")\n";
                             }
                         }
+                        if (temp_or_system > 0)
+                            std::cout << "  " << temp_or_system
+                                      << " in temporary or system folders left alone\n";
                     }
                 } catch (const std::exception& e) {
                     std::cerr << "  Project list unreadable, other projects not refreshed: "

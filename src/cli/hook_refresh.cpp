@@ -2,6 +2,9 @@
 #include "init_imports.hpp"
 #include "../core/scoped_env.hpp"
 
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <sstream>
@@ -32,6 +35,36 @@ std::string lastLine(const std::string& text) {
     return last;
 }
 
+// Comparable form: forward slashes, no `.`/`..`, no trailing slash, lower case
+// (top-level temp names and Windows paths are case-insensitive).
+std::string comparablePath(const std::string& path) {
+    std::string s = path;
+    std::replace(s.begin(), s.end(), '\\', '/');
+    s = fs::path(s).lexically_normal().generic_string();
+    while (s.size() > 1 && s.back() == '/') s.pop_back();
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return (char)std::tolower(c); });
+    return s;
+}
+
+bool isInside(const std::string& path, const std::string& root) {
+    if (root.empty() || path.compare(0, root.size(), root) != 0) return false;
+    return path.size() == root.size() || path[root.size()] == '/';
+}
+
+bool insideAny(const std::string& path, const std::vector<std::string>& roots) {
+    return std::any_of(roots.begin(), roots.end(), [&](const std::string& r) {
+        return isInside(path, comparablePath(r));
+    });
+}
+
+// First folder below the drive or root: "c:/temp/x" -> "temp".
+std::string topFolder(const std::string& path) {
+    const size_t slash = path.find('/');
+    if (slash == std::string::npos) return "";
+    return path.substr(slash + 1, path.find('/', slash + 1) - slash - 1);
+}
+
 class ScopedCwd {
 public:
     explicit ScopedCwd(const std::string& dir) {
@@ -55,6 +88,31 @@ private:
 };
 
 }  // namespace
+
+SkipRoots machineSkipRoots() {
+    SkipRoots roots;
+    std::error_code ec;
+    const fs::path tmp = fs::temp_directory_path(ec);
+    if (!ec && !tmp.empty()) {
+        roots.temp.push_back(tmp.string());
+        // %TEMP% may be a short (8.3) name or a symlink; projects are registered
+        // by their real path.
+        const fs::path real = fs::canonical(tmp, ec);
+        if (!ec) roots.temp.push_back(real.string());
+    }
+#ifdef _WIN32
+    if (const char* win = std::getenv("SystemRoot")) roots.system.push_back(win);
+#endif
+    return roots;
+}
+
+std::string refreshSkipReason(const std::string& path, const SkipRoots& roots) {
+    const std::string p = comparablePath(path);
+    if (insideAny(p, roots.system)) return "system folder";
+    const std::string top = topFolder(p);
+    if (top == "temp" || top == "tmp" || insideAny(p, roots.temp)) return "temporary folder";
+    return "";
+}
 
 std::vector<std::string> hookRefreshArgv(const std::string& exe, HookRefreshScope scope) {
     std::vector<std::string> argv{exe, "init"};
