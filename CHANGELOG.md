@@ -4,6 +4,17 @@ All notable changes per release. Latest 5 detailed below; older versions: see
 [GitHub Releases](https://github.com/ncmonx/icemage/releases). Each release ships
 Linux + macOS (CI-built) and Windows binaries with SHA256 sidecars.
 
+## v2.35.3
+
+**`icmg update` leaves temp and system folders alone.**
+
+- Since v2.35.2 the hook refresh reaches every registered project. That
+  included leftovers in temp folders and even `C:/Windows/System32`. Those are
+  now skipped, and the output says how many.
+- The filter belongs to the updater that is running, so it takes effect from
+  the first update started by v2.35.3. To drop an old entry before that, run
+  `icmg project remove <name>`; the folder itself stays.
+
 ## v2.35.2
 
 **`icmg update` refreshes hooks in your other projects again, and
