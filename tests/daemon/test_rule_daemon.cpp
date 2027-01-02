@@ -4,12 +4,16 @@
 #include "../../src/daemon/rule_daemon.hpp"
 #include "../../src/daemon/rule_daemon_client.hpp"
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
-#ifndef _WIN32
+#ifdef _WIN32
+  #include <windows.h>
+#else
   #include <unistd.h>   // getpid for singleton test lock name
 #endif
 
@@ -316,6 +320,69 @@ TEST("rule_daemon: acquireSingleton re-acquire after release succeeds") {
     icmg::daemon::RuleDaemon::releaseSingleton();
 }
 
+// ---- tests: daemon that refuses us (v2.35.1) --------------------------------
+// An elevated service owns the pipe; a normal process gets "access denied".
+// Spawning cannot help (the singleton loses), yet every recall tried it twice
+// and waited ~1.6 s.
+
+#ifdef _WIN32
+namespace {
+// Own pipe name per test process, so a real daemon is never touched.
+struct ScopedPipeUser {
+    std::string saved;
+    ScopedPipeUser() {
+        const char* u = std::getenv("USERNAME");
+        saved = u ? u : "";
+        _putenv_s("USERNAME", ("icmg-test-" + std::to_string(GetCurrentProcessId())).c_str());
+    }
+    ~ScopedPipeUser() { _putenv_s("USERNAME", saved.c_str()); }
+};
+
+// A live pipe whose empty DACL denies everyone.
+struct DeniedPipe {
+    HANDLE h = INVALID_HANDLE_VALUE;
+    DeniedPipe() {
+        ACL acl;
+        SECURITY_DESCRIPTOR sd;
+        InitializeAcl(&acl, sizeof(acl), ACL_REVISION);
+        InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION);
+        SetSecurityDescriptorDacl(&sd, TRUE, &acl, FALSE);
+        SECURITY_ATTRIBUTES sa{sizeof(sa), &sd, FALSE};
+        h = CreateNamedPipeA(icmg::daemon::RuleDaemon::pipeName().c_str(),
+                             PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                             PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+                             1, 4096, 4096, 0, &sa);
+    }
+    ~DeniedPipe() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+};
+}  // namespace
+
+TEST("rule_daemon_client: access denied does not spawn or wait") {
+    ScopedPipeUser user;
+    DeniedPipe pipe;
+    ASSERT_TRUE(pipe.h != INVALID_HANDLE_VALUE);
+    auto t0 = std::chrono::steady_clock::now();
+    bool up = icmg::daemon::RuleDaemonClient::ensureDaemon();
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() - t0).count();
+    ASSERT_TRUE(!up);
+    // The spawn path polls for at least 10 x 50 ms.
+    ASSERT_TRUE(ms < 400);
+    ASSERT_TRUE(icmg::daemon::RuleDaemonClient::accessDenied());
+}
+
+TEST("rule_daemon_client: absent daemon is not reported as access denied") {
+    ScopedPipeUser user;
+    {
+        DeniedPipe pipe;
+        ASSERT_TRUE(!icmg::daemon::RuleDaemonClient::ping());
+        ASSERT_TRUE(icmg::daemon::RuleDaemonClient::accessDenied());
+    }
+    // Pipe gone: the flag must reset, or a real spawn would be skipped.
+    ASSERT_TRUE(!icmg::daemon::RuleDaemonClient::ping());
+    ASSERT_TRUE(!icmg::daemon::RuleDaemonClient::accessDenied());
+}
+#endif
 
 #ifndef ICMG_MONO_TEST
 int main() { return icmg::test::run_all(); }

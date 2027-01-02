@@ -28,6 +28,10 @@ public:
     // Ping the daemon. Returns true if responsive.
     static bool ping();
 
+    // True if this thread's last request found a daemon that refused access
+    // (it runs elevated, or as another user). It is alive: do not spawn one.
+    static bool accessDenied();
+
     // Send SHUTDOWN to daemon.
     static bool shutdown();
 
@@ -47,7 +51,8 @@ public:
 
     // Spawn `icmg rule-daemon start --background` if no daemon listening.
     // Returns true if a daemon is reachable after the call (was-already-up OR
-    // spawned-and-now-up within ~500ms).
+    // spawned-and-now-up within ~500ms). Returns false at once, without
+    // spawning, if a daemon is up but refuses access.
     static bool ensureDaemon();
 
     // 2026-07-10: the argv used to spawn the background daemon (Windows:

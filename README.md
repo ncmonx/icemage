@@ -86,6 +86,7 @@ The AI keeps its full intelligence. Your wallet keeps more of its money.
 
 ## ✨ What's new
 
+- **v2.35.1** — **`recall` is fast again when icmg-service runs as administrator.** A normal process was refused by the rule daemon and waited about 1.6 s on every `recall` and `context`; now it continues at once (`recall` 1.71 s to 0.23 s).
 - **v2.35.0** — **icmg is light again on large projects.** On a project with 36,000 memory rows, median `recall` went from 3.76 s to 0.26 s and `context` from about 5 s to 0.70 s. The next `graph scan` removes old graph copies from memory once, after a backup. Also: faster `memory consolidate`, timeouts that stop programs started through MSYS bash, and `savings` figures that no longer pass 100%.
 - **v2.34.13** — **A command child is in its kill-on-close job from the moment it exists (#330).** On Windows 10+ the child is created inside the job, closing the last window where a killed icmg could orphan a suspended child.
 - **v2.34.12** — **No more suspended `git config user.email` processes (#328).** A command child is now killed with icmg if icmg dies before resuming it, and the user identity is read from git config files without spawning git.
