@@ -17,7 +17,12 @@
 #include "../../src/core/db.hpp"
 #include "../../src/core/config.hpp"
 #include "../../src/graph/graph_store.hpp"
+#include "../../src/imem/memory_store.hpp"
+#include <algorithm>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <iostream>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -136,4 +141,113 @@ TEST("find --used-by: reverse deps c.cpp <- b.cpp <- a.cpp") {
     ASSERT_TRUE(out.find("b.cpp") != std::string::npos ||
                 out.find("a.cpp") != std::string::npos ||
                 rc == 0);
+}
+
+// ---- latency budget on a big brain (v2.36 B3) ------------------------------
+// recall once took seconds because 32,768 old file copies sat in memory, and it
+// was found by feel. These tests run the real work on a generated brain of that
+// size. Best of three runs, so a busy machine does not decide the result.
+// Limits are counted in "graph reads": the time this same machine needs to load
+// all nodes once. A slow CI runner slows both sides, so the limit still holds.
+// They catch a change in growth (a query per row), not a few percent.
+
+static constexpr int kBigNodes = 30000;
+static constexpr int kBudgetRuns = 3;
+static constexpr double kRecallBudgetReads = 4.0;    // measured 2.2 - 2.8
+static constexpr double kContextBudgetReads = 0.6;   // measured 0.09 - 0.11
+static constexpr double kFindBudgetReads = 3.5;      // measured 1.7 - 1.9
+
+struct BigBrainGuard : TraverseDbGuard {
+    fs::path oldCwd = fs::current_path();
+    fs::path work = fs::temp_directory_path() / "icmg_latency_budget";
+    BigBrainGuard() {
+        if (!valid) return;
+        fs::remove_all(work);
+        fs::create_directories(work);
+        std::ofstream(work / "alpha.cpp") << "int alphaParser() { return 1; }\n";
+        const std::string n = std::to_string(kBigNodes);
+        const std::string seq = "WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<" + n + ") ";
+        icmg::core::Db db(tmp.string());
+        db.run("BEGIN");
+        db.run("DELETE FROM graph_edges");
+        db.run("DELETE FROM graph_nodes");
+        db.run(seq + "INSERT INTO graph_nodes(id,path,lang,kind,file_hash) "
+                     "SELECT i, 'src/m'||(i%200)||'/file'||i||'.cpp', 'cpp', 'file', 'h'||i FROM s");
+        for (const char* step : {"1", "7"})
+            db.run(seq + "INSERT OR IGNORE INTO graph_edges(src,dst,edge_type) "
+                         "SELECT i, (i*" + step + ")%" + n + "+1, 'imports' FROM s");
+        db.run(seq + "INSERT INTO memory_nodes(topic,content,keywords) "
+                     "SELECT 'decisions-m'||(i%200), 'note '||i||' fix parser error in module '||(i%977)"
+                     "||' after the build changed the config loader and its cache', 'parser build m'||(i%200) FROM s");
+        db.run("COMMIT");
+        fs::current_path(work);
+    }
+    ~BigBrainGuard() {
+        std::error_code ec;
+        fs::current_path(oldCwd, ec);
+        fs::remove_all(work, ec);
+    }
+};
+
+template <class F>
+static double oneRunMs(F&& work) {
+    const auto t0 = std::chrono::steady_clock::now();
+    work();
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+// Best time of `work` divided by the best time of one full graph read. The two
+// are measured in turns, so a busy moment hits both.
+template <class F>
+static double costInGraphReads(const char* what, const fs::path& dbFile, F&& work) {
+    icmg::core::Db db(dbFile.string());
+    icmg::graph::GraphStore store(db);
+    double unit = 1e9, best = 1e9;
+    for (int i = 0; i < kBudgetRuns; ++i) {
+        unit = std::min(unit, oneRunMs([&] { ASSERT_EQ(store.all().size(), (size_t)kBigNodes); }));
+        best = std::min(best, oneRunMs(work));
+    }
+    std::cout << "         " << what << ": " << best << " ms = " << best / unit << " graph reads\n";
+    return best / unit;
+}
+
+static std::string runQuiet(const char* name, const std::vector<std::string>& args) {
+    std::ostringstream out;
+    std::streambuf* old = std::cout.rdbuf(out.rdbuf());
+    try { Reg::instance().create(name)->run(args); } catch (...) { std::cout.rdbuf(old); throw; }
+    std::cout.rdbuf(old);
+    return out.str();
+}
+
+TEST("latency budget: recall over 30k memories") {
+    BigBrainGuard g;
+    if (!g.valid) return;
+    icmg::core::Db db(g.tmp.string());
+    size_t hits = 0;
+    const double reads = costInGraphReads("recall", g.tmp, [&] {
+        icmg::imem::MemoryStore store(db);
+        hits = store.recallAsOf("parser error module 42", 4000000000LL, 5).size();
+    });
+    ASSERT_EQ(hits, (size_t)5);
+    ASSERT_TRUE(reads <= kRecallBudgetReads);
+}
+
+TEST("latency budget: context with 30k memories and graph nodes") {
+    BigBrainGuard g;
+    if (!g.valid) return;
+    std::string out;
+    const double reads = costInGraphReads("context", g.tmp, [&] {
+        out = runQuiet("context", {"src/m42/file42.cpp", "--no-cache", "--no-diff"});
+    });
+    ASSERT_CONTAINS(out, "file42.cpp");
+    ASSERT_TRUE(reads <= kContextBudgetReads);
+}
+
+TEST("latency budget: find with 30k graph nodes") {
+    BigBrainGuard g;
+    if (!g.valid) return;
+    std::string out;
+    const double reads = costInGraphReads("find", g.tmp, [&] { out = runQuiet("find", {"alphaParser"}); });
+    ASSERT_CONTAINS(out, "alpha.cpp");
+    ASSERT_TRUE(reads <= kFindBudgetReads);
 }

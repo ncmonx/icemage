@@ -22,6 +22,9 @@ namespace icmg::graph {
 bool isGraphCopy(const std::string& topic, const std::string& content,
                  const std::string& keywords);
 
+// How many rows removeGraphCopies() would delete. Read-only.
+int countGraphCopies(core::Db& db);
+
 struct CopyCleanup {
     int removed = 0;
     std::string backup;   // snapshot taken before deleting; empty if none needed

@@ -36,6 +36,15 @@ TEST("filterGapVerb: a quoted program path with spaces is not split mid-path; sh
               std::string("bar.exe"));
 }
 
+TEST("filterGapVerb: looks through a bash -c wrapper, cd and git flags") {
+    const std::string pre = "\"C:\\Program Files\\Git\\bin\\bash.exe\" -c "
+                            "\"export PATH=\\\"/usr/bin:\\$PATH\\\"; ";
+    ASSERT_EQ(filterGapVerb(pre + "gh api repos/x/y\""), std::string("gh api"));
+    ASSERT_EQ(filterGapVerb(pre + "cd /c/x && ls -la\""), std::string("ls"));
+    ASSERT_EQ(filterGapVerb(pre + "git -c safe.directory='*' diff\""), std::string("git diff"));
+    ASSERT_EQ(filterGapVerb(pre + "cd /c/x\""), std::string("cd"));
+}
+
 TEST("filterGapVerb: an unquoted absolute/relative path verb is reduced to its basename") {
     ASSERT_EQ(filterGapVerb("/usr/local/bin/tool -x"), std::string("tool"));
     ASSERT_EQ(filterGapVerb("./scripts/run.sh"), std::string("run.sh"));

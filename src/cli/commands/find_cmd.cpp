@@ -171,11 +171,7 @@ public:
                 core::Db gdb(cfg.projectDbPath("."));
                 graph::GraphStore gstore(gdb);
                 auto nodes = gstore.all();
-                std::vector<graph::GraphEdge> edges;
-                for (auto& n : nodes) {
-                    auto ef = gstore.edgesFrom(n.id);
-                    edges.insert(edges.end(), ef.begin(), ef.end());
-                }
+                auto edges = gstore.edgesOf(nodes);
                 if (!nodes.empty()) {
                     auto pr = graph::pageRank(nodes, edges);
                     // Build relpath -> PR score map (normalise by max)

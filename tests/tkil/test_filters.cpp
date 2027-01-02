@@ -115,6 +115,40 @@ TEST("search filter: groups by file") {
     ASSERT_CONTAINS(r.output, "src/bar.cpp");
 }
 
+// v2.36 B2: one `file:line:text` match used to make the filter drop every other
+// line (context lines, `grep -c` totals, output of a chained command) silently.
+TEST("search filter: lines that are not matches are kept in order") {
+    auto* f = getFilter("search");
+    std::string raw =
+        "src/foo.cpp-9-before\n"
+        "src/foo.cpp:10:match one\n"
+        "--\n"
+        "total 42\n"
+        "src/bar.cpp:5:match two\n";
+    auto r = f->filter(raw, "grep -rn -C1 match src/; wc -l x");
+    ASSERT_EQ(r.output, raw);
+    ASSERT_FALSE(r.was_truncated);
+}
+
+TEST("search filter: a cut is always reported, matches or not") {
+    auto* f = getFilter("search");
+    std::string plain;
+    for (int i = 0; i < 250; ++i) plain += "file" + std::to_string(i) + ".cpp\n";
+    auto r = f->filter(plain, "grep -rl foo .");
+    ASSERT_TRUE(r.was_truncated);
+    ASSERT_EQ(r.filtered_lines, 200);
+    ASSERT_CONTAINS(r.output, "50 other line(s)");
+
+    std::string hits;
+    for (int i = 0; i < 210; ++i) hits += "a.cpp:" + std::to_string(i) + ":x\n";
+    for (int i = 0; i < 7; ++i) hits += "b.cpp:" + std::to_string(i) + ":y\n";
+    auto h = f->filter(hits, "grep -rn x .");
+    ASSERT_TRUE(h.was_truncated);
+    ASSERT_CONTAINS(h.output, "  10  a.cpp");
+    ASSERT_CONTAINS(h.output, "  7  b.cpp");
+    ASSERT_CONTAINS(h.output, "Total suppressed: 17 match(es) across 2 file(s)");
+}
+
 // Regression: git diff --stat output (file-summary lines, no @@) must pass
 // through. Before fix the hunk-anchored filter dropped every line because
 // in_hunk never became true.

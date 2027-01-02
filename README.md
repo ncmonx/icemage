@@ -86,6 +86,7 @@ The AI keeps its full intelligence. Your wallet keeps more of its money.
 
 ## ✨ What's new
 
+- **v2.36.0** — **icmg notices when it is slow or stuck itself.** `icmg doctor` reports stuck processes, slow recall and old file copies in memory. `icmg run` picks its filter from the command that really prints, also inside `bash -c` and `cd x && ...`. `icmg find` is faster on large projects.
 - **v2.35.3** — **`icmg update` leaves temp and system folders alone.** The hook refresh skips registered projects in temp folders and in the Windows folder.
 - **v2.35.2** — **`icmg update` refreshes hooks in your other projects again.** On Windows with bash installed they were all reported as "skipped"; a failure now shows its reason. `icmg service stop` no longer claims success when the service is still running.
 - **v2.35.1** — **`recall` is fast again when icmg-service runs as administrator.** A normal process was refused by the rule daemon and waited about 1.6 s on every `recall` and `context`; now it continues at once (`recall` 1.71 s to 0.23 s).

@@ -8,6 +8,7 @@
 //   (3) upsertEdge writes confidence=AMBIGUOUS explicitly
 //   (4) edgesFrom returns correct confidence
 //   (5) edgesTo returns correct confidence
+//   (6) edgesOf reads many nodes at once, in node order, and only those nodes
 
 #include "../test_main.hpp"
 #include "../../src/core/db.hpp"
@@ -93,6 +94,34 @@ TEST("edge-confidence: write AMBIGUOUS") {
     auto edges = gs.edgesFrom(ia);
     ASSERT_TRUE(!edges.empty());
     ASSERT_EQ(edges[0].confidence, std::string("AMBIGUOUS"));
+}
+
+TEST("edgesOf: out-edges of the given nodes only, in node order, all fields kept") {
+    ConfDbGuard g;
+    icmg::core::Db db(g.tmp.string());
+    GraphStore gs(db);
+    auto [ia, ib] = seedNodes(gs);
+    GraphNode nc; nc.path = "other.cpp"; nc.kind = "file"; nc.file_hash = "h3";
+    const int64_t ic = gs.upsertNode(nc);
+
+    auto add = [&](int64_t s, int64_t d, const char* type, double w, const char* conf) {
+        GraphEdge e; e.src = s; e.dst = d; e.edge_type = type; e.weight = w; e.confidence = conf;
+        gs.upsertEdge(e);
+    };
+    add(ia, ib, "imports", 1.0, "EXTRACTED");
+    add(ib, ic, "calls", 0.5, "INFERRED");
+    add(ic, ia, "imports", 1.0, "EXTRACTED");  // ic is not asked for
+
+    GraphNode a, b; a.id = ia; b.id = ib;
+    auto edges = gs.edgesOf({b, a});
+    ASSERT_EQ(edges.size(), (size_t)2);
+    ASSERT_EQ(edges[0].src, ib);
+    ASSERT_EQ(edges[0].dst, ic);
+    ASSERT_EQ(edges[0].edge_type, std::string("calls"));
+    ASSERT_EQ(edges[0].confidence, std::string("INFERRED"));
+    ASSERT_TRUE(edges[0].weight == 0.5);
+    ASSERT_EQ(edges[1].src, ia);
+    ASSERT_TRUE(gs.edgesOf({}).empty());
 }
 
 TEST("edge-confidence: edgesTo returns confidence") {

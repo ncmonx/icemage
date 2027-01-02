@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <utility>
 #include <vector>
 #include <ostream>
 
@@ -39,6 +40,9 @@ private:
         std::string prefix;
         CmdType     type;
     };
+    // Type of one command, and whether any pattern knows it at all.
+    std::pair<CmdType, bool> classifyStage(const std::string& stage) const;
+
     std::vector<Pattern> patterns_;
 };
 
